@@ -10,7 +10,7 @@
 // search the cockpit draws with too: a private key block, a key under a color,
 // after a written-out `\n`, folded over lines); a password in a URL; and the
 // value of a variable whose name says it's a secret, in `NAME=value`,
-// `name: value`, TOML, JSON (inside JSON too) and printed objects. Google's
+// `name: value`, TOML, JSON (inside JSON too), printed objects and tables. Google's
 // `AIza…` keys are public by design (Firebase web keys), and a name with a
 // public prefix (`NEXT_PUBLIC_…`) makes no secret of its value, though a token
 // under it is still a token; placeholders and code that only names a secret
@@ -1460,6 +1460,164 @@ function defaults(text: string, out: Span[]) {
   }
 }
 
+// A table as a terminal, a database or Markdown draws one: cells between `|`, `│` or `║`, or two blanks or a tab
+// apart. No sign ties a value to its name there, so the header is kept while the lines go by: `password` over a
+// column, or `NAME` and `VALUE` over two. Under those a word with a digit is enough. With no header (`… | grep
+// DB_PASSWORD`) only a word that reads like chance beside a secret's name goes.
+const TABLE = /secret|token|passw|pwd|_pass|credential|key/i
+const RULE_LINE = /^[\s|│┃║+=:_\-─━═┄┈┌┐└┘├┤┬┴┼╔╗╚╝╠╣╦╩╬╟╢╤╧╪╫╭╮╯╰┏┓┗┛┣┫┳┻╋]*$/
+const EDGE = /^[ \t]*[|│┃║]/
+// A bar parts cells anywhere in a line that starts with one; in any other only with blanks around it.
+const BAR = /(?<!\\)[|│┃║]/g
+const BAR_BETWEEN = /(?<=[ \t])[|│┃║](?=[ \t]|$)/g
+const GAP = /[ \t]{2,}|\t/g
+const VALUE_TITLE = /^(?:secret[ _-]?)?values?$/i
+// A column that tells secrets apart and doesn't show them, as `fly secrets list` prints one.
+const DIGEST_TITLE = /digest|hash|\bsha|commit|checksum|fingerprint|version|revision|\bid$/i
+const TITLE = /^[A-Za-z][\w .()/-]{0,40}$/
+const CELL_NAME = /^[A-Za-z_][\w.-]{0,80}$/
+// A stored password: `$2b$10$…`, `$argon2id$v=19$…`.
+const CRYPT = /^\$[a-z0-9-]{1,12}\$\S{8,}$/
+// A heading of several words is about a secret unless it ends in one: `DB password`, never `Password reset fix`.
+const isSecretTitle = (title: string) => isSecretName(title) && (!title.includes(' ') || /(?:secret|token|passw(?:or)?d|passphrase|credential|key|pwd)s?$/i.test(title))
+// What stands in such a column and is none: another variable's name, an algorithm, a day, a color, a key shown in part.
+const NO_CELL_SECRET = /^(?:.*(?:\*{3}|•{3}|\.{3}|…).*|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:sha|md|[HREP]S|AES|aes|utf|UTF|SHA|MD)-?\d+|\d{4}-\d\d-\d\d.*|#[0-9A-Fa-f]{3,8})$/
+
+type Cell = { start: number; text: string }
+type Head = { cells: Cell[]; lineStart: number; isBarred: boolean; isTitled: boolean; isNumbered: boolean }
+
+/** The cells of a line, empty ones too, without what a border leaves outside it at both ends. */
+function cellsOf(text: string, from: number, to: number): { cells: Cell[]; isBarred: boolean } {
+  const line = text.slice(from, to)
+  const isEdged = EDGE.test(line)
+  const cells: Cell[] = []
+  let at = 0
+  const take = (end: number) => {
+    const raw = line.slice(at, end)
+    const cell = raw.trim()
+    cells.push({ start: from + at + (cell ? raw.indexOf(cell) : 0), text: cell })
+  }
+  let isBarred = false
+  for (const bar of line.matchAll(isEdged ? BAR : BAR_BETWEEN)) {
+    isBarred = true
+    take(bar.index)
+    at = bar.index + 1
+  }
+  if (!isBarred) {
+    for (const gap of line.matchAll(GAP)) {
+      if (gap.index > 0) take(gap.index)
+      at = gap.index + gap[0].length
+    }
+  }
+  take(line.length)
+  if (isEdged) cells.shift()
+  if ((isEdged || !isBarred) && !cells.at(-1)?.text) cells.pop()
+  return { cells, isBarred }
+}
+
+/** A cell without the quotes, backticks or stars around it. */
+function bareCell({ start, text }: Cell): Cell {
+  const mark = /^(?:\*\*|["'`])+/.exec(text.slice(0, 8))?.[0]
+  return mark && text.length > 2 * mark.length && text.endsWith(mark) ? { start: start + mark.length, text: text.slice(mark.length, -mark.length) } : { start, text }
+}
+
+function tables(text: string, out: Span[]) {
+  if (!TABLE.test(text)) return
+  let head: Head | undefined
+  // The column hidden in the row above, and its name: a box wraps a long value over rows with nothing before it.
+  let hidden = -1
+  let hiddenName = ''
+  const take = (name: string, start: number, length: number) =>
+    out.push({ start, end: start + length, text: masked('value'), hit: { kind: 'secret variable', name: name.replace(/ /g, '_') }, rank: 3 })
+  const hide = (name: string, cell: Cell, isSure: boolean): boolean => {
+    const { start, text: value } = bareCell(cell)
+    let isHidden = false
+    for (const word of value.matchAll(/\S+/g)) {
+      // Cut off to fit, as Vercel prints one: what is left of it is most of a password.
+      const v = word[0].replace(/(?:…|\.{3})$/, '')
+      if (!isSecretValue(v) || isExcusedByName(name, v) || (v.length <= 4096 && (KNOWN_MIX.test(v) || NO_CELL_SECRET.test(v)))) continue
+      const isWhole = word[0].length === value.length
+      const isLikely = isWhole && isSure && v.length >= 6 && /\d/.test(v) && /[A-Za-z]/.test(v)
+      if (!isLikely && !(isWhole && CRYPT.test(v)) && !isMadeWord(v)) continue
+      take(name, start + word.index, v.length)
+      isHidden = true
+    }
+    return isHidden
+  }
+  const isRuleBelow = (at: number) => {
+    const line = text.slice(at, at + 400).split('\n', 1)[0]!
+    return line.trim() !== '' && RULE_LINE.test(line.replace(NUMBERED, ''))
+  }
+  let next = 0
+  for (let from = 0; from < text.length; from = next) {
+    const nl = text.indexOf('\n', from)
+    const to = nl < 0 ? text.length : nl
+    next = to + 1
+    // Under a header with no line number, `1` and a tab are the first cell.
+    const number = head && !head.isNumbered ? null : NUMBERED.exec(text.slice(from, Math.min(to, from + 40)))
+    const lineStart = from + (number ? number[0].length : 0)
+    const short = to - lineStart <= 4096 ? text.slice(lineStart, to) : undefined
+    if (short !== undefined && RULE_LINE.test(short)) {
+      if (!short.trim()) head = undefined
+      hidden = -1
+      continue
+    }
+    const { cells, isBarred } = cellsOf(text, lineStart, to)
+    const own = cells.map(bareCell)
+    // One cell is a table's caption or no table, but for a row of this one that is empty elsewhere.
+    if (cells.length < 2 || (cells.length !== head?.cells.length && own.filter(c => c.text).length < 2)) {
+      head = undefined
+      continue
+    }
+    const isTitled = own.every(c => !c.text || (TITLE.test(c.text) && !c.text.split(' ').some(isMadeWord)))
+    // Words with wide gaps can stand right above a table that has no border. A row is its header all the same when
+    // it says so, or when a line is drawn below it.
+    const isHeader = isTitled && !isBarred && (own.some(c => VALUE_TITLE.test(c.text)) || isRuleBelow(next))
+    if (!head || head.isBarred !== isBarred || isHeader) {
+      head = { cells: own, lineStart, isBarred, isTitled, isNumbered: number !== null }
+      hidden = -1
+      if (isTitled) continue
+    }
+    const above = head
+    // Asked from left to right, so that a wide table's titles are walked once a row.
+    let t = 0
+    const titleOf = (c: number) => {
+      if (!above.isTitled) return ''
+      if (isBarred || cells.length === above.cells.length) return above.cells[c]?.text ?? ''
+      // A cell left empty between blanks is no cell: the title is the one that stands above.
+      const column = cells[c]!.start - lineStart
+      while (t + 1 < above.cells.length && above.cells[t + 1]!.start - above.lineStart <= column) t++
+      return above.cells[t]!.text
+    }
+    const rest = cells[hidden]
+    if (isBarred && hidden > 0 && rest?.text && !/\s/.test(rest.text) && cells.findIndex(c => c.text) === hidden) {
+      take(hiddenName, rest.start, rest.text.length)
+      continue
+    }
+    hidden = -1
+    let name = ''
+    for (let c = 0; c < cells.length; c++) {
+      const cell = cells[c]!
+      if (!cell.text) continue
+      const title = titleOf(c)
+      const before = own[c - 1]?.text
+      let isHidden = false
+      if (name && VALUE_TITLE.test(title)) isHidden = hide(name, cell, true)
+      else if (isSecretTitle(title)) isHidden = hide(title, cell, c > 0 && /passw|pwd|[_-]pass$/i.test(title))
+      else if (before && before === name && !name.includes('-') && !DIGEST_TITLE.test(title)) {
+        // Two blanks part a branch and its commit too, a secret and its digest, a job and its id.
+        if (isBarred || !/^(?:0x)?[0-9a-f-]+(?:\s|$)/i.test(cell.text)) isHidden = hide(name, cell, false)
+      }
+      if (isHidden) {
+        hidden = c
+        hiddenName = isSecretTitle(title) ? title : name
+      }
+      const word = own[c]!.text
+      if (CELL_NAME.test(word) && !CODE_FILE.test(word) && isSecretName(word)) name = word
+    }
+  }
+}
+
 // What a name, an address, a command or an END line gives away: everything but a credential's own shape.
 function givenAway(text: string): Span[] {
   const all: Span[] = []
@@ -1475,6 +1633,7 @@ function givenAway(text: string): Span[] {
   namedElsewhere(text, all)
   fixedForms(text, all)
   pgpassLines(text, all)
+  tables(text, all)
   flags(text, all)
   commandPasswords(text, all)
   optionPasswords(text, all)

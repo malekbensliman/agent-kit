@@ -1519,3 +1519,88 @@ test("a quarter megabyte of blanks behind these programs is read well inside a h
     expect(best, text.slice(0, 12)).toBeLessThan(2000)
   }
 })
+
+// Short enough to read, and no word that reads like chance: only a header makes a value of it.
+const W = 'hunter' + '2x'
+const DIGEST = '3c5b1f8e' + '2d7a9c41'
+
+test('a value in a table is hidden under a header that says so', () => {
+  goes([
+    // Vercel's list, whole and cut off to fit; the value next to it stays.
+    [` name          value       environments\n DB_PASSWORD   ${W}    Production\n PORT          3000        Production`, ` name          value       environments\n DB_PASSWORD   ${V}    Production\n PORT          3000        Production`],
+    [` name          value                  created\n DB_PASSWORD   ${S}…  2d ago`, ` name          value                  created\n DB_PASSWORD   ${V}…  2d ago`],
+    [`Project   web\nNAME          VALUE\nDB_PASSWORD   ${W}`, `Project   web\nNAME          VALUE\nDB_PASSWORD   ${V}`],
+    // Databases: psql, a row with nothing in it, tabs, a stored password, MySQL.
+    [` id | password\n----+----------\n  1 | \n  2 | ${W}\n(2 rows)`, ` id | password\n----+----------\n  1 | \n  2 | ${V}\n(2 rows)`],
+    [`id\temail\tpassword\n1\ta@b.co\t${W}`, `id\temail\tpassword\n1\ta@b.co\t${V}`],
+    [` id | password\n----+----------\n  1 | $2b$10$${S}`, ` id | password\n----+----------\n  1 | ${V}`],
+    [`+----+---------+\n| id | api_key |\n+----+---------+\n|  1 | ${S} |\n+----+---------+`, `+----+---------+\n| id | api_key |\n+----+---------+\n|  1 | ${V} |\n+----+---------+`],
+    // Azure's columns, with a cell left empty before the password.
+    [`AppId   Name   Password\n------  -----  ---------\n1234           ${W}`, `AppId   Name   Password\n------  -----  ---------\n1234           ${V}`],
+    // Boxes, and a value wrapped over two rows.
+    [`│ NAME      │ VALUE │\n├───────────┼───────┤\n│ API_TOKEN │ ${S} │\n│           │ xK9 │\n├───────────┼───────┤\n│ PORT      │ 3000 │`, `│ NAME      │ VALUE │\n├───────────┼───────┤\n│ API_TOKEN │ ${V} │\n│           │ ${V} │\n├───────────┼───────┤\n│ PORT      │ 3000 │`],
+    // Markdown, as a file's lines are numbered too, and written tightly.
+    [`| Name | Value |\n| --- | --- |\n| \`DB_PASSWORD\` | \`${W}\` |\n| API_TOKEN | ${S} (rotate it) |`, `| Name | Value |\n| --- | --- |\n| \`DB_PASSWORD\` | \`${V}\` |\n| API_TOKEN | ${V} (rotate it) |`],
+    [`     1\t| id | DB password |\n     2\t|---|---|\n     3\t| 1 | ${W} |`, `     1\t| id | DB password |\n     2\t|---|---|\n     3\t| 1 | ${V} |`],
+    [`|name|value|\n|-|-|\n|DB_PASSWORD|${W}|`, `|name|value|\n|-|-|\n|DB_PASSWORD|${V}|`],
+  ])
+})
+
+test('a value beside a secret\'s name in a row with no header is hidden when it reads like chance', () => {
+  goes([
+    [` DB_PASSWORD   ${S}   Production`, ` DB_PASSWORD   ${V}   Production`],
+    [`id       | 1\npassword | ${S}`, `id       | 1\npassword | ${V}`],
+    [`║ PORT        │ 3000 ║\n║ DB_PASSWORD │ ${S} ║`, `║ PORT        │ 3000 ║\n║ DB_PASSWORD │ ${V} ║`],
+    [`|  CreateAccessKey  |\n||  SecretAccessKey |  ${S}  ||\n||  Status |  Active  ||`, `|  CreateAccessKey  |\n||  SecretAccessKey |  ${V}  ||\n||  Status |  Active  ||`],
+    [`out.txt:12:| 3 | DB_PASSWORD | ${S} |`, `out.txt:12:| 3 | DB_PASSWORD | ${V} |`],
+  ])
+})
+
+test('what tables show beside a secret\'s name and is none stays', () => {
+  stays([
+    // A word that says it's hidden, a digest, a date, a kind.
+    ' name          value       environments\n DB_PASSWORD   Encrypted   Production, Preview',
+    `NAME          DIGEST              CREATED AT\nDB_PASSWORD   ${DIGEST}    2h ago`,
+    `DB_PASSWORD   ${DIGEST}    2h ago`,
+    ` NAME        | DIGEST\n-------------|--------\n DB_PASSWORD | ${DIGEST}${DIGEST}`,
+    'NAME         UPDATED\nDB_PASSWORD  2026-01-02T10:11:12Z\nNPM_TOKEN    about 2 days ago',
+    'NAME              TYPE     DATA   AGE\ndb-password       Opaque   1      3d12h\ndb-token-x7k2m    kubernetes.io/service-account-token   3   5d',
+    // A key shown in part, so that somebody can tell which it is.
+    '| id | token |\n|---|---|\n| 8d2c7b | e94d68… |\n| 9f3k2m | sk-…Q3FA |',
+    '      Name          Value                 Type\n      ----          -----                 ----\nsecret_key     ****************M9LE    shared-credentials-file',
+    // Branches, images, addresses, jobs, files and packages with a secret's word in their name.
+    '* main              1ee3a99c4e tables\n  redact-token      8d2c7b1a4f hide it\n  fix_password      d1c80d950a more',
+    'parse_token    0x7ffee4b2c1d8\npassword_job   3f9a1c2e-7b4d-4e21-9c55-0a1b2c3d4e5f',
+    ' token.ts     |   98.2  | 12-14,33a\n secret.ts | 4Xk9Lm2Qz | 1',
+    '| Commit | Password reset fix |\n|---|---|\n| 1ee3a99 | 8d2c7b1a4f |',
+    // Tokens that are counted, tests that pass, a design's tokens.
+    '| Model | Input tokens | Cost per token |\n|---|---|---|\n| opus | 128k | $0.0000125 |\n| haiku | 1,204,113 | 1.25e-06 |',
+    '| Suite | Pass | Fail |\n|---|---|---|\n| unit | 2105 | 0 |\n| e2e | 1m23.45s | 0 |',
+    '| Token | Value |\n|---|---|\n| color.token.primary | #3B82F6A0 |\n| --space-2 | 0.5rem |',
+    // What a manual says about each.
+    '| Variable | Description |\n|---|---|\n| `JWT_SECRET` | At least 32 characters, signed with HS256 |\n| `API_KEY` | From `lib/oauth2Client.ts` |',
+    '| Name | Value |\n|---|---|\n| API_KEY | your key from the dashboard |\n| DB_PASSWORD | `${DB_PASSWORD}` |\n| SECRET_KEY | <your-key> |',
+    'password     string\naddress1     string\noauth2id     string',
+    "type A =\n  | 'token' | 'oauth2Id'\nconst r = /^(token|password|aB3dE5fG7h)$/",
+  ])
+})
+
+for (const unit of ['password  ', 'password | ', '| password ', '|', 'password\t', `password | ${S} | `, `| a | ${S} |\n`, 'name  value\n', 'token\n---+---\n']) {
+  test(`a table is read in even time: ${JSON.stringify(unit)}`, { timeoutMs: 60_000 }, () => {
+    const { isEven, said } = growsEvenly(repeated(unit), 32_000)
+    expect(isEven, said).toBe(true)
+  })
+}
+
+test("a table with a quarter megabyte in one row is read well inside a hook's ten seconds", { timeoutMs: 60_000 }, () => {
+  // As many cells as titles, and one more: each cell then looks for the title above it.
+  for (const row of ['a  '.repeat(80_000), 'ab  '.repeat(60_000), `${S}  `.repeat(11_000)]) {
+    const text = `${'password  '.repeat(25_000)}\n${row}`
+    const best = Math.min(...[0, 1, 2].map(() => {
+      const from = performance.now()
+      redactText(text)
+      return performance.now() - from
+    }))
+    expect(best, row.slice(0, 12)).toBeLessThan(2000)
+  }
+})
