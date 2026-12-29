@@ -7,7 +7,7 @@
 // the project gcloud reads) the gate works out afterwards (resolve.ts).
 import { mask, plain } from '../model'
 import { coverTokens } from '../shared/secrets'
-import { INTERPRETERS, packageBin, programName, readCalls, sqliteDots } from './calls'
+import { INTERPRETERS, SHELLS, packageBin, programName, readCalls, sqliteDots } from './calls'
 import { AWKS, scriptRuns, SEDS } from './make'
 import { actOfName, asProgram, count, mentionsIn, mentionsOf, nameParts, scanWords, spoken, unaccounted } from './mentions'
 import type { Mention, Watched } from './mentions'
@@ -1724,21 +1724,37 @@ function isPrinter(call: Call): boolean {
 }
 
 // Those that only print whatever words they are handed: `find "$@"` may be given `-exec`, and awk a script that runs something.
-const PRINTS_ANY = new Set('echo printf cat head tail wc ls grep egrep fgrep rg ag ack jq yq uniq cut tr diff nl column fold basename dirname realpath test [ true false'.split(' '))
+const PRINTS_ANY = new Set('echo printf cat head tail wc ls grep egrep fgrep jq uniq cut tr diff nl column fold basename dirname realpath test [ true false'.split(' '))
+// The words a function is called with, in a variable that programs read, as those in capitals are: `PAGER="$1" git log`, not `local p="$1"`.
+const HANDED = /\$\{?[\d@*]/
+const takesSetting = (env: Record<string, string>) => Object.entries(env).some(([name, value]) => HANDED.test(value) && name === name.toUpperCase())
+
+type Functions = { isOne: (call: Call) => boolean; isPrinting: boolean; feeds: ReadonlySet<Call> }
 
 /**
- * Which calls are of a function the command defines, and whether those only
- * print. A function runs its body with words the reader doesn't follow into it
- * (`g(){ grep -n "$1" docs; }; g vercel`), so its calls print when nothing in
- * the whole command does anything else.
+ * Which calls are of a function the command defines, which write what one
+ * reads, and whether those functions only print. A function runs its body with
+ * words the reader doesn't follow into it (`g(){ grep -n "$1" docs; }; g vercel`),
+ * so its calls print when nothing in the whole command does anything else.
  */
-function functionsOf(read: Calls): { isOne: (call: Call) => boolean; isPrinting: boolean } {
+function functionsOf(read: Calls): Functions {
   const names = new Set(read.functions)
   const isOne = (call: Call) => names.size > 0 && !call.isDynamic && names.has(call.line.split(' ', 1)[0]!)
+  const feeds = new Set<Call>()
+  if (!names.size) return { isOne, isPrinting: false, feeds }
+  for (let k = read.calls.length - 2; k >= 0; k--) {
+    const next = read.calls[k + 1]!
+    if (next.hasPipedInput && (isOne(next) || feeds.has(next))) feeds.add(read.calls[k]!)
+  }
+  // `rg` runs a program for `--pre` and `--hostname-bin`: no option may reach it that the reader can't see whole.
+  const hasOptions = read.calls.some(c => isOne(c) && c.args.some(a => /(?:^|\s)-/.test(a)))
+  const takesWords = (call: Call) => PRINTS_ANY.has(call.program) || (call.program === 'rg' && !hasOptions && !call.args.some(a => /^--(?:pre|hostname)|^-.*[$`]/.test(a)))
   const isPrinting = (call: Call) =>
-    isOne(call) ? !call.prefix && !call.isPipedToShell && !call.hasHiddenArgs && !call.args.some(a => a.startsWith('--pre'))
-    : isPrinter(call) && (PRINTS_ANY.has(call.program) || !call.args.some(a => /[$`]/.test(a)))
-  return { isOne, isPrinting: names.size > 0 && !read.isUnsure && !read.blind.length && !read.fetched.length && !read.code.length && read.calls.every(isPrinting) }
+    isOne(call) ? !call.prefix && !call.isPipedToShell && !call.hasHiddenArgs
+    : isPrinter(call) && !takesSetting(call.env) && (!call.args.some(a => /[$`]/.test(a)) || takesWords(call))
+  // A shell with no `-c` runs what it reads: `r(){ sh; }; echo … | r`.
+  const hasShell = read.wrappers.some(w => SHELLS.has(programName(w.split(' ', 1)[0]!)) && !/ -[a-z]*c\b/.test(w))
+  return { isOne, feeds, isPrinting: !read.isUnsure && !read.blind.length && !read.fetched.length && !read.code.length && !hasShell && read.calls.every(isPrinting) }
 }
 
 // What a `${…}` or a `$(…)` holds is no word of the call it stands in: what it
@@ -1747,11 +1763,11 @@ const bare = (line: string) => line.replace(/\$\{[^}]*\}*|\$\(…\)|`…`|<\(…
 
 // The mentions one call accounts for. `isBlind`: text the reader couldn't
 // follow is run somewhere in the command, so nothing is excused for only printing.
-function accountsOf(call: Call, isFound: boolean, isBlind: boolean, functions: ReturnType<typeof functionsOf>): Mention[] {
+function accountsOf(call: Call, isFound: boolean, isBlind: boolean, functions: Functions): Mention[] {
   if (call.isDynamic) return []
   if (isFound) return beyond(call, call.line)
   if (isBlind) return []
-  if (functions.isOne(call)) return functions.isPrinting ? beyond(call, bare(call.line)) : []
+  if (functions.isOne(call) || functions.feeds.has(call)) return functions.isPrinting ? beyond(call, bare(call.line)) : []
   if (isPrinter(call)) return beyond(call, bare(call.line))
   if (((INERT.has(call.program) && !runsMore(call)) || isOnlyChecking(call)) && !call.isPipedToShell) return beyond(call, bare(call.line))
   // Code that only prints, and the sentences a script in another language is handed.

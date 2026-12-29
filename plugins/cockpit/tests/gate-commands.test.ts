@@ -195,6 +195,8 @@ test('a function that only prints passes with any words, and one that can run th
     `function s { grep -rn "$1" . | head -5; }; s "npm publish"`,
     `g(){ grep "$1" f; }; for w in vercel "npm publish"; do g "$w"; done`,
     `bash -c 'g(){ grep "$1" f; }; g "firebase deploy"'`,
+    'g(){ local p="$1"; grep -n "$p" f; }; g vercel',
+    'g(){ grep "$@"; }; g -rn vercel docs',
   ]) expect(asks(command), command).toBe(false)
   for (const command of [
     'r(){ "$@"; }; r firebase deploy',
@@ -211,6 +213,16 @@ test('a function that only prints passes with any words, and one that can run th
     'r(){ find "$@"; }; r . -exec vercel --prod \\;',
     `r(){ awk "$1" f; }; r 'BEGIN{system("firebase deploy")}'`,
     'r(){ rg "$@"; }; r --pre vercel x',
+    'r(){ rg --pre "$1" x; }; r vercel',
+    'r(){ rg --$1 x; }; r pre=vercel',
+    `r(){ rg $1 x; }; r '-n --pre vercel'`,
+    'r(){ ag --pager "$1" x; }; r vercel',
+    'r(){ PAGER="$1" git log; }; r vercel',
+    'r(){ X="$1"; export GIT_EXTERNAL_DIFF=$X; git diff; }; r vercel',
+    // What a function reads from a pipe, it may run.
+    'r(){ sh; }; echo vercel --prod | r',
+    `r(){ bash -s; }; g(){ echo "$1"; }; g 'firebase deploy' | cat | r`,
+    'r(){ while read -r l; do $l; done; }; echo vercel --prod | r',
     // Beside anything that isn't printing, nothing is excused; past `sudo` or a path it is no function.
     'g(){ grep "$1" f; }; g vercel; npm run deploy',
     'g(){ echo "$1"; }; sudo g vercel',
