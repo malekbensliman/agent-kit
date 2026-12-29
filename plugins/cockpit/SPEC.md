@@ -218,7 +218,7 @@ Each stage says what it is for, then what building it decided.
    file may be a stranger's, so its links to files are shown as text.
 4. **Agents tab:** cards (current tool with a masked input, status, time,
    tokens in and out, last message) folding to one line, and a timeline of
-   agents in parallel. A permission log is undecided.
+   agents in parallel. The permission log went to the Session tab (stage 11).
 
    *Decided:* the short command is `/subagents`, since `/agents` is Claude Code's
    own. A card says what its figures cover: the requests the cockpit saw, or the
@@ -299,6 +299,23 @@ Each stage says what it is for, then what building it decided.
     *Decided:* how far a plan is, is how many of its boxes are ticked in this
     checkout's file, and nothing else. Git finds the files, so what it ignores
     stays out. One without boxes can't say how far it is, and isn't listed.
+11. **Session tab:** what the session runs on, the questions that wait for the
+    person, what was allowed, asked and refused, the advisor, the last turn and
+    a log. The idea of one card with boxes joined by moving dots is
+    scasella/claude-flightdeck's (MIT); the code is ours.
+
+    *Decided:* a question is taken from the end of Claude's message: any in its
+    last paragraph, and before that only one that a paragraph or a list item
+    ends on. Nobody can tell whether it was answered, so one stays until the
+    person ticks it off, and says when they have written since. Nothing is sent
+    to Claude but by a press.
+
+    The log of verdicts stands above the gate, reads the answer on its way up
+    and never changes it. It names who settled an ask only where the engine told.
+    The advisor that the API runs is told of once its request has ended, so only
+    an advisor agent shows while it works. The cost of a turn is the session's
+    after it less the session's before, so work of an agent that goes on in the
+    background counts for the turn it was priced in.
 
 ## Testing
 

@@ -153,6 +153,7 @@ check "without gh, a squash-merged branch needs --force" \
 if [ -x /bin/bash ] && /bin/bash -c '[ "${BASH_VERSINFO[0]}" -lt 4 ]'; then
   check "macOS /bin/bash 3.2 prints the same list" test "$(/bin/bash "${WC}" list --no-fetch 2>&1)" = "${LIST}"
 fi
+# shellcheck disable=SC2016 # the inner shell expands it
 check "list works without HOME" sh -c 'env -u HOME bash "$1" list --no-fetch >/dev/null 2>&1' _ "${WC}"
 check "list rejects arguments" test "$(bash "${WC}" list feat-merged >/dev/null 2>&1; echo $?)" = 2
 

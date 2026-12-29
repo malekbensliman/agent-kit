@@ -59,6 +59,7 @@ cockpit knows each target.
 
 | Tab | What it shows |
 | --- | --- |
+| Session | The questions Claude left with you, what was allowed or refused, what the last turn did and cost, the advisor, and a log |
 | Files | The folder as a tree, with git's status and what Claude reads and edits as it happens |
 | View | Claude's plan or its last answer, typeset. Also a picture, a PDF or a Markdown file: `/cockpit-view <path>` |
 | Agents | A card for each subagent, and a timeline of those that ran side by side |

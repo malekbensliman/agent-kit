@@ -23,7 +23,7 @@ import { BAND, SURFACES, picturesKnown, ran, standIn, tab } from './kit'
 type On = Parameters<TestBody>[1]
 type Test = Parameters<TestBody>[0]
 
-const ALL = ['home', 'files', 'view', 'agents', 'handoffs', 'services', 'timeline', 'stack', 'cache'] as const
+const ALL = ['home', 'session', 'files', 'view', 'agents', 'handoffs', 'services', 'timeline', 'stack', 'cache'] as const
 
 type World = {
   /** The sidebar as the engine has it: open, in sight, and with room to be drawn. */
@@ -138,17 +138,17 @@ const shown = async (ui: Mounted) => (await names(ui)).filter(n => nodes(n.child
 test("the strip has every tab's name, and icons where they don't fit", () => {
   const at = (width: number, current: Tab = 'files') => labels(ALL, current, width, 'unicode')
   // The tab's own width in the sidebar: all of them fit.
-  expect(at(70)).toEqual({ names: ['Home', 'Files', 'View', 'Agents', 'Handoffs', 'Services', 'Timeline', 'Stack', 'Cache'], gap: 2 })
-  // 53 letters and eight gaps: of two cells each, then of one.
-  expect(at(69).gap).toBe(2)
-  expect(at(68)).toEqual({ names: at(70).names, gap: 1 })
-  expect(at(61).names).toEqual(at(70).names)
-  const short = at(60)
-  expect(short.names[1]).toMatch(/^\S+ Files$/)
+  expect(at(70)).toEqual({ names: ['Home', 'Session', 'Files', 'View', 'Agents', 'Handoffs', 'Services', 'Timeline', 'Stack', 'Cache'], gap: 1 })
+  // 60 letters and nine gaps: of two cells each, then of one.
+  expect(at(78)).toEqual({ names: at(70).names, gap: 2 })
+  expect(at(77).gap).toBe(1)
+  expect(at(69).names).toEqual(at(70).names)
+  const short = at(68)
+  expect(short.names[2]).toMatch(/^\S+ Files$/)
   expect(short.names.filter(name => /[A-Za-z]{3}/.test(name))).toHaveLength(1)
   // Narrower still, icons alone.
-  expect(at(17).names.every(name => !/[A-Za-z]{3}/.test(name))).toBe(true)
-  for (const width of [17, 24, 40, 60, 61, 68, 69, 72, 100])
+  expect(at(19).names.every(name => !/[A-Za-z]{3}/.test(name))).toBe(true)
+  for (const width of [19, 24, 40, 60, 68, 69, 77, 78, 100])
     for (const current of ALL) {
       const { names, gap } = at(width, current)
       expect([width, current, names.reduce((n, name) => n + name.length, 0) + gap * (names.length - 1) <= width]).toEqual([width, current, true])
@@ -312,6 +312,8 @@ test('a word opens its tab; one that is unknown, and a tab switched off, are sai
   engine(on)
   await start($)
   for (const [word, title] of [
+    ['session', 'Session'],
+    ['questions', 'Session'],
     ['files', 'Files'],
     ['git', 'Files'],
     ['plan', 'View'],
@@ -324,7 +326,7 @@ test('a word opens its tab; one that is unknown, and a tab switched off, are sai
   ])
     expect([word, await cockpit($, word)]).toMatchObject([word, { text: `${title} tab open` }])
   for (const word of ['cache', 'usage']) expect(await cockpit($, word)).toMatchObject({ text: 'the Cache tab is switched off in /config' })
-  expect(await cockpit($, 'fils')).toMatchObject({ text: '/cockpit doesn\'t know "fils". It takes files, view, agents, handoffs, services, timeline, stack, progress or targets' })
+  expect(await cockpit($, 'fils')).toMatchObject({ text: '/cockpit doesn\'t know "fils". It takes session, files, view, agents, handoffs, services, timeline, stack, progress or targets' })
   // What was typed comes back cleaned.
   expect((await cockpit($, '\u001b[31mred')).text).not.toContain('\u001b')
 })
@@ -367,7 +369,7 @@ test('a tab switched off is neither in the strip nor on the home page, and is no
   await start($)
   const ui = await $.ui.mount({ ...SIDEBAR, surface: 'terminal' })
   await clock.settle()
-  expect((await names(ui)).map(n => n.props?.key)).toEqual(['tab-home', 'tab-view', 'tab-agents', 'tab-handoffs', 'tab-services', 'tab-timeline', 'tab-cache'])
+  expect((await names(ui)).map(n => n.props?.key)).toEqual(['tab-home', 'tab-session', 'tab-view', 'tab-agents', 'tab-handoffs', 'tab-services', 'tab-timeline', 'tab-cache'])
   expect(await shown(ui)).toEqual(['home'])
   for (const page of PAGES) expect([page.tab, (await ui.find({ type: 'Button', key: page.tab })) !== undefined]).toEqual([page.tab, page.tab !== 'files' && page.tab !== 'stack'])
   await ui.unmount()
@@ -412,7 +414,7 @@ test('the arrows turn to the next tab and round, and a letter opens its tab from
     return [kept.get('sidebarTab')?.value ?? 'home', isTaken]
   }
   const on = ALL.filter(t => t !== 'stack')
-  for (const t of [...on.slice(1), 'home', 'files']) expect(await press('right')).toEqual([t, true])
+  for (const t of [...on.slice(1), 'home', 'session']) expect(await press('right')).toEqual([t, true])
   expect(await press('left')).toEqual(['home', true])
   expect(await press('left')).toEqual(['cache', true])
   // On a tab a letter is that tab's own.
