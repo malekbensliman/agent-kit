@@ -1556,6 +1556,30 @@ test('a value beside a secret\'s name in a row with no header is hidden when it 
   ])
 })
 
+test('a row is no header because a line is drawn below it, or because it says value', () => {
+  goes([
+    [`Name   Password\n-----  ---------\nweb    ${W}\n-----  ---------`, `Name   Password\n-----  ---------\nweb    ${V}\n-----  ---------`],
+    [`Name   Password\nweb    ${W}\n-----  ---------`, `Name   Password\nweb    ${V}\n-----  ---------`],
+    [`Name   Password\n-----  ---------\nweb    sunshine\n-----  ---------\napi    ${W}`, `Name   Password\n-----  ---------\nweb    sunshine\n-----  ---------\napi    ${V}`],
+    [`Name   Password\nweb    value\napi    ${W}`, `Name   Password\nweb    value\napi    ${V}`],
+    // Words with a wide gap above the table are no header of it.
+    [`Welcome   back\n id   password\n---  ---------\n 1    ${W}`, `Welcome   back\n id   password\n---  ---------\n 1    ${V}`],
+  ])
+})
+
+test('a value hidden in a table is never the name of the next one', () => {
+  const named = `my_token_${S}`
+  for (const [text, said] of [
+    [`| id | password | value |\n|---|---|---|\n| 1 | ${named} | ${S} |`, 'the value of password'],
+    [`| name | value | value |\n|---|---|---|\n| api_key | ${named} | ${S} |`, 'the value of api_key'],
+    [`| api_key | ${named} | ${S} |`, 'the value of api_key'],
+  ] as const) {
+    const { text: out, hits } = redactText(text)
+    expect(out.includes(named), said).toBe(false)
+    expect(hitsInWords(hits)).toBe(said)
+  }
+})
+
 test('what tables show beside a secret\'s name and is none stays', () => {
   stays([
     // A word that says it's hidden, a digest, a date, a kind.
