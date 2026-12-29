@@ -1089,12 +1089,22 @@ function commandPasswords(text: string, out: Span[]) {
 
 // `sshpass -p VALUE ssh …` and `redis-cli -h … -a VALUE`: an option that is a password behind these programs alone.
 // sshpass's own options end where the command it runs begins, so ssh's `-p 2222` is no password (`sshpass -e ssh -p 2222`).
-// A list of arguments, as code and compose files write one, has a quote and a comma between: `["redis-cli", "-a", "…"]`.
-const ARG = String.raw`(?:[ \t]+|["'],[ \t]*["'])`
+// Between two arguments stand blanks, over lines that end in a backslash too, or, in a list as code and compose
+// files write one, a quote and a comma: `["redis-cli", "-a", "…"]`, on one line or several, inside a JSON string too.
+const BLANK = String.raw`(?:[ \t]|\\\r?\n)`
+const QUOTE = String.raw`\\{0,8}["']`
+const LISTED = String.raw`${QUOTE},[ \t]*(?:\r?\n[ \t]*(?:\d+(?:→|\t)[ \t]*)?)?`
+const ARG = `(?:${BLANK}+|${LISTED}${QUOTE})`
+const SSHPASS_PROMPT = String.raw`P(?:${LISTED}${QUOTE}[^"'\\\n]{0,80}|${BLANK}*(?:\\{0,8}"[^"\n]{0,80}"|'[^'\n]{0,80}'|[^\s"']{1,80}))`
+// One blank before `-a`, and not a run of them: read anew from each of the 200 places, a long run took seconds.
 const OPTION_PASSWORD = new RegExp(
-  String.raw`\bsshpass(?:${ARG}-(?:v{1,3}|P[ \t]*["']?[^\s"']{1,80}["']?)){0,3}${ARG}-p(?:(["'],[ \t]*)|[ \t]+)?|\b(?:redis|valkey)-cli\b[^\n|;&]{0,200}?${ARG}-a(?:(["'],[ \t]*)|[ \t]+)`,
+  String.raw`\bsshpass(?:${ARG}-(?:v{1,3}|${SSHPASS_PROMPT})){0,3}${ARG}-p(?:(${LISTED})|${BLANK}+)?` +
+    String.raw`|\b(?:redis|valkey|keydb)-cli\b(?:[^\n|;&]|(?<=(?:\\|["'],)\r?)\n){0,200}?(?:${BLANK}|${LISTED}${QUOTE})-a(?:(${LISTED})|${BLANK}+)`,
   'g',
 )
+// What follows an option where somebody writes about it: `sshpass -p shows the password to anyone who …`. Only
+// these words: a rule that asks whether a sentence follows takes `redis-cli -a foobared set a 1` for one.
+const ABOUT_OPTION = /^(?:also|because|does|even|expects?|exposes?|flags?|from|gives?|instead|into|leaks?|makes?|means?|needs?|only|options?|passes|puts?|reads?|sends?|sets?|should|shows?|takes?|then|this|uses?|when|where|which|while|will|with|would)[,.;:]?$/
 
 function optionPasswords(text: string, out: Span[]) {
   if (!text.includes('sshpass') && !text.includes('-cli')) return
@@ -1120,9 +1130,9 @@ function optionPasswords(text: string, out: Span[]) {
     }
     if (end - start <= 4096) {
       const value = text.slice(start, end)
-      // A manual's word in capitals (`-p VALUE`), and a sentence about the option: `sshpass -p shows the password to …`.
+      // A manual's word in capitals: `-p VALUE`.
       if (!isSecretValue(value) || /^[A-Z_]{1,24}$/.test(value)) continue
-      if (!quoted && !looksMade(value) && opensAsProse(text.slice(at, Math.min(lineEnd, at + 200)))) continue
+      if (!quoted && ABOUT_OPTION.test(value)) continue
     }
     out.push({ start, end, text: masked('password'), hit: { kind: 'password in a command' }, rank: 4 })
   }
