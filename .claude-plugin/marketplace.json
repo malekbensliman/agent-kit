@@ -1,0 +1,12 @@
+{
+  "name": "agent-kit",
+  "description": "Claude Code plugins. The cockpit shows what a session is really doing",
+  "owner": { "name": "malekbensliman" },
+  "plugins": [
+    {
+      "name": "cockpit",
+      "source": "./plugins/cockpit",
+      "description": "A band above the prompt and a sidebar beside the chat: progress, subagents, targets, files, services"
+    }
+  ]
+}

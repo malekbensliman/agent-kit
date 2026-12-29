@@ -1,0 +1,41 @@
+name: CI
+
+# The quick checks, about a minute, for a pull request that changes a plugin.
+# The cockpit's own test suite takes ten minutes here and two on a laptop, so it
+# runs there, before a merge: bash check.sh
+# To run all of it here: gh workflow run ci.yml --ref <branch>
+on:
+  pull_request:
+    paths: ['plugins/**', '.claude-plugin/**', '.github/workflows/ci.yml', 'check.sh']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces the run in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 30 }}
+    env:
+      # The version the cockpit is built against: it types and tests against this API.
+      CLAUDE_CODE_VERSION: 2.1.358
+      DISABLE_AUTOUPDATER: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # None of the checks needs a sign-in, so CI holds no secret.
+      - name: Install what the checks need
+        run: |
+          npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          pipx install uv==0.14.0
+          sudo apt-get update -q && sudo apt-get install -yq zsh
+      - name: Check
+        run: bash check.sh ${{ github.event_name == 'pull_request' && 'quick' || 'all' }}

@@ -1,0 +1,11 @@
+# Types the engine lays beside a mod it hot-reloads.
+plugins/cockpit/.claude-plugin/types/
+
+# Agents' worktrees and personal settings.
+.claude/worktrees/
+.claude/settings.local.json
+
+node_modules/
+.DS_Store
+
+__pycache__/

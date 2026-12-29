@@ -1,0 +1,12 @@
+{
+  "modules": ["./register.tsx"],
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/env/folder-env.sh\" install", "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}

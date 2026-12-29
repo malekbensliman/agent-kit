@@ -1,0 +1,201 @@
+{
+  "name": "cockpit",
+  "description": "Shows what a Claude Code session is really doing, in a band above the prompt and a sidebar beside the chat: progress, subagents, the targets its commands start with, files and services",
+  "author": {
+    "name": "malekbensliman"
+  },
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "opensAtStart": {
+      "type": "boolean",
+      "title": "Open the sidebar at the start",
+      "description": "A session opens with the cockpit beside the chat, where the terminal is wide enough; /cockpit shows and hides it",
+      "default": true
+    },
+    "band": {
+      "type": "boolean",
+      "title": "Band",
+      "description": "Progress bars, agent strips and the targets row above the prompt",
+      "default": true
+    },
+    "effects": {
+      "type": "boolean",
+      "title": "Motion",
+      "description": "A sheen on progress bars and a turning spinner while Claude works; still when off or idle",
+      "default": true
+    },
+    "icons": {
+      "type": "string",
+      "title": "Icons",
+      "description": "Auto draws Nerd Font icons in Ghostty, which has them built in, and plain marks elsewhere",
+      "options": [
+        "auto",
+        "nerd",
+        "unicode"
+      ],
+      "default": "auto"
+    },
+    "sounds": {
+      "type": "boolean",
+      "title": "Sounds",
+      "description": "A short chime when Claude needs your input, when work fails and when a bar finishes",
+      "default": false
+    },
+    "autoCloseSeconds": {
+      "type": "number",
+      "title": "Finished bars stay (seconds)",
+      "description": "How long a finished bar stays before it fades, 5 to 600",
+      "default": 30
+    },
+    "agents": {
+      "type": "boolean",
+      "title": "Agent strips",
+      "description": "One line per running subagent under the bars: what it is, its model, the tool it runs now",
+      "default": true
+    },
+    "filesTab": {
+      "type": "boolean",
+      "title": "Files tab",
+      "description": "The folder's tree with git status and what Claude is touching: /cockpit files",
+      "default": true
+    },
+    "filesAutoCollapse": {
+      "type": "boolean",
+      "title": "Files tab folds by itself",
+      "description": "Folders that Claude's work opened fold again once it moves on; those you open or close stay as you left them",
+      "default": true
+    },
+    "viewTab": {
+      "type": "boolean",
+      "title": "View tab",
+      "description": "The plan typeset beside the chat in plan mode, and the last answer: /cockpit view",
+      "default": true
+    },
+    "viewPlanOpens": {
+      "type": "boolean",
+      "title": "Open the View tab for a plan",
+      "description": "In plan mode, the View tab opens by itself beside the chat once Claude writes a plan",
+      "default": true
+    },
+    "viewPictures": {
+      "type": "boolean",
+      "title": "Typeset pictures",
+      "description": "Formulas, diagrams and charts drawn as pictures; off shows their source instead",
+      "default": true
+    },
+    "viewInChat": {
+      "type": "boolean",
+      "title": "Pictures in the chat",
+      "description": "Formulas, diagrams and charts drawn in the chat where Claude writes them, and Claude told that it may; click one for its source",
+      "default": true
+    },
+    "viewInk": {
+      "type": "string",
+      "title": "Pictures drawn for",
+      "description": "auto: as the theme is; dark: light ink for a dark theme; light: dark ink for a light theme; any: dark ink on a paper card, readable on every theme",
+      "options": [
+        "auto",
+        "dark",
+        "light",
+        "any"
+      ],
+      "default": "auto"
+    },
+    "agentsTab": {
+      "type": "boolean",
+      "title": "Agents tab",
+      "description": "A card for each subagent, and a timeline of those running in parallel: /cockpit agents",
+      "default": true
+    },
+    "agentsTabFoldSeconds": {
+      "type": "number",
+      "title": "Finished agent cards stay open (seconds)",
+      "description": "How long a finished agent's card stays open before it folds to one line, 0 to 3600; your own fold or open holds",
+      "default": 30
+    },
+    "handoffsTab": {
+      "type": "boolean",
+      "title": "Handoffs tab",
+      "description": "The project's handoff notes, from .agents/handoffs in each of its checkouts, and /cockpit-handoff to have one written: /cockpit handoffs",
+      "default": true
+    },
+    "humanGate": {
+      "type": "boolean",
+      "title": "Human gate",
+      "description": "Asks you before a deploy, a migration, a push to main or a publish, and asks a first time, with the target's name, when it looks like production. It never answers for you",
+      "default": true
+    },
+    "secretRedactor": {
+      "type": "boolean",
+      "title": "Secret redactor",
+      "description": "Masks credentials in tool output before Claude reads it. Firebase web API keys, public by design, are left alone",
+      "default": true
+    },
+    "servicesTab": {
+      "type": "boolean",
+      "title": "Services tab",
+      "description": "The project's rollouts, functions, services, deployments and CI runs, read-only: /cockpit services",
+      "default": true
+    },
+    "servicesHealthChecks": {
+      "type": "boolean",
+      "title": "Services: health checks every minute",
+      "description": "Asks each service's own public address once a minute while the tab shows. Off because a request wakes a service scaled to zero, which costs a cold start and billed time; the tab's Check button asks once either way",
+      "default": false
+    },
+    "servicesBand": {
+      "type": "boolean",
+      "title": "Services: note in the band",
+      "description": "A few words above the prompt while a rollout, deployment or CI run builds or fails, from what the tab last read",
+      "default": true
+    },
+    "timelineTab": {
+      "type": "boolean",
+      "title": "Timeline tab",
+      "description": "File snapshots to restore from, and a conversation fork at each: /cockpit timeline",
+      "default": true
+    },
+    "timelineKeepDays": {
+      "type": "number",
+      "title": "Timeline: days kept",
+      "description": "How many days a snapshot is kept, 1 to 90. Older ones are removed from the cockpit's own store only",
+      "default": 7
+    },
+    "timelineMaxFileMB": {
+      "type": "number",
+      "title": "Timeline: largest file (MB)",
+      "description": "Files larger than this are left out of snapshots, and a restore never touches them, 0.1 to 100",
+      "default": 5
+    },
+    "timelineWaitSeconds": {
+      "type": "number",
+      "title": "Timeline: wait for a snapshot (seconds)",
+      "description": "How long Claude's first tool of a turn waits for the snapshot made as the turn began, 1 to 8. A prompt never waits. One not ready by then is skipped, and said to be",
+      "default": 8
+    },
+    "stackTab": {
+      "type": "boolean",
+      "title": "Stack tab",
+      "description": "What's live here, such as skills, agents, hooks and servers, by scope: /cockpit stack",
+      "default": true
+    },
+    "cacheTab": {
+      "type": "boolean",
+      "title": "Cache tab",
+      "description": "Cache reads, writes and new tokens for each request, and a countdown to expiry: /cockpit cache",
+      "default": true
+    },
+    "cacheBand": {
+      "type": "boolean",
+      "title": "Cache in the band",
+      "description": "While Claude is idle, the band says when the prompt cache is about to run out, and once it has",
+      "default": true
+    },
+    "cacheWorthTokens": {
+      "type": "number",
+      "title": "Cache worth a warning (tokens)",
+      "description": "The band warns only about a cache at least this large, counted in the tokens it would take to cache again",
+      "default": 20000
+    }
+  }
+}
