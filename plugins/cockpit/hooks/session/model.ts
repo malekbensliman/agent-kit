@@ -267,6 +267,13 @@ export function addQuestions(list: readonly SessionQuestion[], texts: readonly s
   return [...list.filter(q => !texts.includes(q.text)), ...added].slice(-MOST_QUESTIONS)
 }
 
+/**
+ * What a press puts in the prompt. Claude Code attaches a file named with `@`
+ * once the prompt is sent, and a question's words are Claude's, or a file's it
+ * read: an `@` stays only inside a word, as in an address.
+ */
+export const replyTo = (question: string) => `About "${question.replace(/(?<![A-Za-z0-9])@+|@+(?![A-Za-z0-9])/g, '')}": `
+
 /** A dialog closed: what it got an answer to is off the list. */
 export const settleDialog = (list: readonly SessionQuestion[], asked: readonly string[], open: readonly string[]): SessionQuestion[] =>
   list.filter(q => q.from !== 'dialog' || !asked.includes(q.text) || open.includes(q.text))

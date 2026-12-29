@@ -16,7 +16,7 @@ import type { Glance } from '../shared/glance'
 import { readMotion } from '../shared/motion'
 import { TABS, toggleTab } from '../shared/tabs'
 import { drawSession } from './draw'
-import { EMPTY, addQuestions, applyAll, isAdvisor, markOlder, outcomeOf, questionsIn, settleDialog, unanswered, waitingOf } from './model'
+import { EMPTY, addQuestions, applyAll, isAdvisor, markOlder, outcomeOf, questionsIn, replyTo, settleDialog, unanswered, waitingOf } from './model'
 import type { Op } from './model'
 
 const record = atom({ plugin: 'cockpit', key: 'sessionRecord' } as const, EMPTY, { shape: 'session-record-1' })
@@ -345,7 +345,7 @@ export function registerSession(on: On, options: PluginOptions) {
         {
           // A press that fails says so, and never rejects into the engine.
           answer: async (q: SessionQuestion) => {
-            const filled = await $.prompt.fill({ text: `About "${q.text}": `, mode: 'append' }).catch(() => ({ isFilled: false as const }))
+            const filled = await $.prompt.fill({ text: replyTo(q.text), mode: 'append' }).catch(() => ({ isFilled: false as const }))
             return say(filled.isFilled ? 'Named in the prompt: type your answer.' : 'The prompt did not take it: a dialog may have the keys.')
           },
           tick: (id: string) => update($, questions, was => was.filter(q => q.id !== id)).catch(() => undefined),

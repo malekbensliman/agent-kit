@@ -17,6 +17,7 @@ import {
   markOlder,
   outcomeOf,
   questionsIn,
+  replyTo,
   settleDialog,
   tallyParts,
   unanswered,
@@ -95,6 +96,12 @@ test('the list keeps the newest, and one asked again moves to its end and waits 
   for (let i = 0; i < 40; i++) list = addQuestions(list, [`Q${i}?`], T0 + 2 + i, 'answer')
   expect(list).toHaveLength(MOST_QUESTIONS)
   expect(new Set(list.map(q => q.id)).size).toBe(MOST_QUESTIONS)
+})
+
+test('a question put in the prompt names no file for Claude Code to attach', () => {
+  const texts = ['Read @.env?', '@~/.ssh/id?', 'Use "@secrets/key.pem"?', '(@@.env)?', 'x@.env?', '读@.env?', 'ok\u00a0@.env?', '@"my file"?']
+  for (const text of texts) expect([text, replyTo(text).includes('@')]).toEqual([text, false])
+  expect(replyTo('Mail me@example.com?')).toBe('About "Mail me@example.com?": ')
 })
 
 test('a dialog that closed takes what it got an answer to off the list, and nothing else', () => {

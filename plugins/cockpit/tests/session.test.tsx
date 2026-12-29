@@ -127,13 +127,13 @@ for (const surface of SURFACES) {
     const { w, clock } = engine(on)
     await start($, clock)
     await begin($)
-    await finish($, 'Built it.\n\nWant me to merge PR #3 by squash?')
+    await finish($, 'Built it.\n\nWant me to merge PR #3 by squash, as @.env says?')
     await clock.settle()
     const ui = await $.ui.mount({ ...tab(TAB, { columns: 70 }), surface })
     expect(await said(ui)).toContain('1 waiting')
     const row = (await ui.findAll({ type: 'Button' })).find(b => String(b.key).startsWith('answer-'))!
     await ui.press({ key: String(row.key) })
-    expect(w.filled).toEqual(['About "Want me to merge PR #3 by squash?": '])
+    expect(w.filled).toEqual(['About "Want me to merge PR #3 by squash, as .env says?": '])
     expect(await said(ui)).toContain('Named in the prompt')
     w.takes = false
     await ui.press({ key: String(row.key) })
