@@ -182,6 +182,9 @@ function mayEndElsewhere(body: string, delim: string): boolean {
 
 type Lexed = { tokens: Token[]; subs: string[]; comments: string[]; isUnsure: boolean }
 
+/** What a script substitutes, as written: the bodies of its `$(…)` and backticks, none from a comment or single quotes. */
+export const bodiesIn = (text: string, isPowerShell = false): string[] => lex(text, isPowerShell).subs
+
 /**
  * The tokens of a script. `subs` gathers the bodies of `$(…)`, backticks and
  * process substitutions, which run too and are read on their own.
