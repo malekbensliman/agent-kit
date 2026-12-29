@@ -9,6 +9,7 @@ import type { On, PluginOptions } from 'claude-code'
 
 import { decide } from './check'
 import { registerDialogs } from './draw'
+import { noteCommand, toldBy } from './printers'
 import { failedRow, hitsInWords, isScreened, redactMessage, whereOf } from './redact'
 import { judge } from './rules'
 import { countHidden, forgetConversation } from './state'
@@ -30,10 +31,15 @@ export function registerGate(on: On, options: PluginOptions) {
   }
 
   if (options.secretRedactor !== false) {
+    // `op read …` prints a secret that only the command tells of, and a result's row has the call's id alone.
+    on('tool.call', { tool: /^(Bash|PowerShell)$/ }, ($, e, next) => {
+      noteCommand(e)
+      return next(e)
+    })
     // A row with nothing to mask goes on as the very same object, unmarked.
     on('session.append', {}, async ($, e, next) => {
       if (!isScreened(e)) return next(e)
-      const { message, hits } = redactMessage(e.message)
+      const { message, hits } = redactMessage(e.message, toldBy)
       if (!hits.length) return next(e)
       const stored = await next({ ...e, message })
       try {

@@ -73,6 +73,8 @@ export type Call = {
   hasTunnel?: boolean
   /** Something is piped into it: `cat migration.sql | psql`. */
   hasPipedInput?: boolean
+  /** What it prints goes to a file: `op read … > key.txt`. */
+  isToFile?: boolean
   /** A file it runs was written by an earlier part of the same command, with text the reader can't know. */
   isRewritten?: boolean
   /** A file it runs was fetched by an earlier part of the same command (`curl -o x.sh … && sh x.sh`): its name. */
@@ -626,6 +628,7 @@ export function readCalls(command: string, isPowerShell = false): Calls {
       ...(state.switched ? { switched: { ...state.switched } } : {}),
       ...(state.hasTunnel ? { hasTunnel: true } : {}),
       ...(s?.pipeFrom ? { hasPipedInput: true } : {}),
+      ...(s?.isToFile ? { isToFile: true } : {}),
       ...(isRewritten ? { isRewritten: true } : {}),
       ...(download !== undefined ? { fetched: download } : {}),
       ...(isShellRead && !isDynamic ? { isShellFile: true } : {}),

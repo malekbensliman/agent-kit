@@ -45,6 +45,16 @@ test('a tool result is stored with its secrets hidden, and the person is told wh
   expect(logs.join('\n')).not.toContain(token.slice(4))
 })
 
+test('what only the command says is secret is hidden, by the id of its call', async ($, on) => {
+  const { logs, rows } = world(on)
+  on('tool.call', () => ({ result: 'ok', text: 'ok' }))
+  const value = ['velvet', 'harbor'].join('-')
+  await $.tool.call({ tool: 'Bash', command: 'printenv DB_PASSWORD', tool_use_id: 'toolu_1' } as never)
+  await raise($, { door: 'tool-result', content: result(value) })
+  expect(rows().at(-1)?.message.content).toEqual(result(mark('value')))
+  expect(logs).toEqual(['Hidden from Claude in Bash output: 1 secret a command printed. 1 this session.'])
+})
+
 test('a row with nothing to hide is stored as it came, and nothing is said', async ($, on) => {
   const { logs, rows } = world(on)
   const content = result([{ type: 'text', text: 'build ok' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBOR' } }])
