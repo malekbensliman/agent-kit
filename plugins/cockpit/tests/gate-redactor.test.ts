@@ -833,6 +833,10 @@ test('the password of a .pgpass line is hidden, alone', () => {
     [`/home/me/.pgpass:3:db.acme.com:5432:*:me:${S}`, `/home/me/.pgpass:3:db.acme.com:5432:*:me:${P}`],
     [`+/var/run/postgresql:5432:app:me:${S}`, `+/var/run/postgresql:5432:app:me:${P}`],
     [`fe80\\:\\:1:5432:app:me:a\\:${S}`, `fe80\\:\\:1:5432:app:me:${P}`],
+    // A host that ends as a file does, a password of several words, and grep's own `.pgpass:3:` before hex-like names.
+    [`db.acme.sh:5432:app:me:${S}\ndb.acme.rs:*:app:me:${S}`, `db.acme.sh:5432:app:me:${P}\ndb.acme.rs:*:app:me:${P}`],
+    ['db.acme.com:5432:app:me:two words 9 \t', `db.acme.com:5432:app:me:${P} \t`],
+    [`.pgpass:3:db:5432:db:cafe:${S}\n.pgpass:db.acme.sh:7001:app:me:${S}`, `.pgpass:3:db:5432:db:cafe:${P}\n.pgpass:db.acme.sh:7001:app:me:${P}`],
     [`# old: \n#db.acme.com:5432:app:me:${S}`, `# old: \n#db.acme.com:5432:app:me:${P}`],
     [`db.acme.com:5432:app:me:${S.repeat(400)}`, `db.acme.com:5432:app:me:${P}`],
     [`db:5432:cafe:dad:${S}\ndb:5432:cafe:dad:beef9`, `db:5432:cafe:dad:${P}\ndb:5432:cafe:dad:${P}`],
@@ -845,9 +849,11 @@ test('the password of a .pgpass line is hidden, alone', () => {
     'src/a.ts:12:5:error:TS2322',
     'src/a.ts:1204:foo:bar:bazqux12',
     'config.yml:1204:image:repo:tag123',
+    'worker:8080:api:get:the job took 12 ms',
     '0.0.0.0:5432:5432',
     '2001:1234:db8:85a3:0:0:8a2e:370',
     '`me@[IPv6:2001:0db8:85a3:0000:0000:8a2e:0370:7334]`,',
+    '`me@[IPv6:2001:0db8:85a3:0000:0000:8a2e:0370:7334]`, // an address',
     'arn:aws:rds:us-east-1:123456789012:db:mine9',
     'root:x:0:0:root:/root:/bin/bash',
   ])
