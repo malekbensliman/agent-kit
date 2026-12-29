@@ -223,6 +223,13 @@ test('a function that only prints passes with any words, and one that can run th
     'r(){ sh; }; echo vercel --prod | r',
     `r(){ bash -s; }; g(){ echo "$1"; }; g 'firebase deploy' | cat | r`,
     'r(){ while read -r l; do $l; done; }; echo vercel --prod | r',
+    `r(){ source /dev/stdin; }; g(){ echo "$1"; }; g 'firebase deploy' | r`,
+    `r(){ crontab -; }; g(){ echo "$1"; }; g 'firebase deploy' | r`,
+    "r(){ sh; }; r <<'E'\nfirebase deploy\nE",
+    "r(){ sh; }; cat <<'E' | r\nfirebase deploy\nE",
+    'r(){ sh; }; { echo vercel --prod; ls; } | r',
+    'r(){ sh; }; echo vercel --prod | (r)',
+    'r(){ for p in "$@"; do PAGER=$p git log; done; }; r vercel',
     // Beside anything that isn't printing, nothing is excused; past `sudo` or a path it is no function.
     'g(){ grep "$1" f; }; g vercel; npm run deploy',
     'g(){ echo "$1"; }; sudo g vercel',
