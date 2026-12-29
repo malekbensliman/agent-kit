@@ -1562,7 +1562,13 @@ test('a row is no header because a line is drawn below it, or because it says va
     [`Name   Password\nweb    ${W}\n-----  ---------`, `Name   Password\nweb    ${V}\n-----  ---------`],
     [`Name   Password\n-----  ---------\nweb    sunshine\n-----  ---------\napi    ${W}`, `Name   Password\n-----  ---------\nweb    sunshine\n-----  ---------\napi    ${V}`],
     [`Name   Password\nweb    value\napi    ${W}`, `Name   Password\nweb    value\napi    ${V}`],
-    // Words with a wide gap above the table are no header of it.
+    [`Name       Password\n---------  ---------\npassword   sunshine\n---------  ---------\napi        ${W}`, `Name       Password\n---------  ---------\npassword   sunshine\n---------  ---------\napi        ${V}`],
+    // The next table's header right below the last row of one is a header, line or no line.
+    [`Name   Host\n-----  ------\nweb    a.co\nName   Password\n-----  ---------\nweb    ${W}`, `Name   Host\n-----  ------\nweb    a.co\nName   Password\n-----  ---------\nweb    ${V}`],
+    [`Name   Password\n-----  ---------\nweb    sunshine\nSecret        Value\nDB_PASSWORD   ${W}`, `Name   Password\n-----  ---------\nweb    sunshine\nSecret        Value\nDB_PASSWORD   ${V}`],
+    // Words with a wide gap above the table are no header of it, whatever the names' column is called.
+    [`Project   web\nSecret        Value\nDB_PASSWORD   ${W}`, `Project   web\nSecret        Value\nDB_PASSWORD   ${V}`],
+    [`Project   web\nWhat          Value\nDB_PASSWORD   ${W}`, `Project   web\nWhat          Value\nDB_PASSWORD   ${V}`],
     [`Welcome   back\n id   password\n---  ---------\n 1    ${W}`, `Welcome   back\n id   password\n---  ---------\n 1    ${V}`],
   ])
 })
