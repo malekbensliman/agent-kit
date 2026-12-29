@@ -69,7 +69,7 @@ function world(on: On, w: World = {}) {
   on('tool.call', ($, e) => {
     if (e.tool !== 'AskUserQuestion') return { result: 'ok', text: 'ok' }
     const { question, options } = (e as unknown as { questions: { question: string; options: { label: string }[] }[] }).questions[0]!
-    const go = options.at(-1)!.label
+    const go = options[0]!.label
     seen.questions.push(question)
     seen.goes.push(go)
     const reply = w.onAsk ? w.onAsk(question, go) : Promise.resolve(go)
@@ -420,7 +420,7 @@ test('targets are counted by their whole names: four long ones are four, and ref
   // Two are asked about one by one, each by its own name.
   const two = await check($, [1, 2].map(n => `firebase deploy -P ${long(n)}`).join(' && '))
   expect(two.decision).toBe('ask')
-  expect(seen.goes).toEqual([`Go on: ${long(1)}`, `Go on: ${long(2)}`])
+  expect(seen.questions).toEqual([1, 2].map(n => `Deploys to Firebase project ${long(n)} (production). This looks like production. Go on?`))
 })
 
 test('a push goes where git says, with the pairs the command gave in hand', async ($, on) => {
@@ -1213,11 +1213,11 @@ test('two production steps open at once each keep their own box, and answering o
     expect(await boxed(a, surface), `${surface} first`).toBe(true)
     expect(await boxed(b, surface), `${surface} second`).toBe(true)
   }
-  open.get(a)!('Go on: kiosk-prod')
+  open.get(a)!('Yes')
   expect((await first).decision).toBe('ask')
   expect(await boxed(a, 'terminal')).toBe(false)
   expect(await boxed(b, 'terminal')).toBe(true)
-  open.get(b)!('Go on: shop-live')
+  open.get(b)!('Yes')
   expect((await second).decision).toBe('ask')
   expect(await boxed(b, 'terminal')).toBe(false)
 })

@@ -1,11 +1,11 @@
 // Where a call lands and how hard to ask: names, sentences, the option to go on.
 import { expect, test } from 'claude-code/testing'
 
-import { STOP, STOP_AND_SAY, askerOf } from '../hooks/gate/check'
+import { askerOf } from '../hooks/gate/check'
 import { factsOf, footerOf, titleOf } from '../hooks/gate/draw'
 import { folderOf, repoOfUrl } from '../hooks/gate/resolve'
 import { destOf, hostOf, isProtected, judge, readTask } from '../hooks/gate/rules'
-import { byHost, byName, goOn, isHard, questionOf, reasonOf, sentence } from '../hooks/gate/target'
+import { byHost, byName, isHard, questionOf, reasonOf, sentence } from '../hooks/gate/target'
 import type { Judged } from '../hooks/gate/target'
 
 const judged = (command: string, target: Judged['target']): Judged => ({ finding: judge('Bash', { command })[0]!, target })
@@ -50,11 +50,7 @@ test('production and the unknown are hard; a test target and a dry run are not',
   expect(isHard(judged('firebase deploy --dry-run', { label: 'x', safety: 'production' }))).toBe(false)
 })
 
-test('the option to go on names the target, else what the call does', () => {
-  expect(goOn(judged('firebase deploy', { label: 'x', name: 'kiosk-prod', safety: 'production' }))).toBe('Go on: kiosk-prod')
-  expect(goOn(judged('alembic upgrade head', { label: 'x', safety: 'unknown' }))).toBe('Go on: migrate')
-  expect(goOn(judged('npm publish', { label: 'x', safety: 'production' }))).toBe('Go on: publish')
-  expect(goOn(judged('mise run deploy', { label: 'x', safety: 'unknown' }))).toBe('Go on: deploy')
+test('the question names what the call does and where', () => {
   expect(questionOf(judged('firebase deploy', { label: 'Firebase project p', name: 'p', safety: 'production' }))).toBe('Deploys to Firebase project p (production). This looks like production. Go on?')
 })
 
