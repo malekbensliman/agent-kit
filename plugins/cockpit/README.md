@@ -100,8 +100,8 @@ deploy that the text doesn't show gets past it.
 [What it catches and what it can't](docs/details.md#the-human-gate).
 
 **The secret redactor** replaces passwords and keys in what tools print, before Claude
-reads it, and tells you in one line. It knows them by their shape or their name, so one
-with neither gets through. [More on what it covers](docs/details.md#the-secret-redactor).
+reads it, and tells you in one line. It knows them by their shape, their name or the
+command that prints them, so one with none of these gets through. [More on what it covers](docs/details.md#the-secret-redactor).
 
 ## Skills
 

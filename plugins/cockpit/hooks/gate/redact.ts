@@ -1706,14 +1706,67 @@ function besideNotes(text: string, spans: Span[]): Span[] {
   return kept
 }
 
+// ── what the command tells ──
+
+/** What a command says about its output, where it prints a secret (printers.ts). */
+export type Told = {
+  /** Nothing else it runs prints, but for lines that stand in the command. */
+  isAlone: boolean
+  /** Those lines: `not set` of `|| echo "not set"`. */
+  known: string[]
+  /** What it prints before a secret on the same line: `key: ` of `echo "key: $API_KEY"`. */
+  leads: string[]
+}
+
+// What a program, the shell or Claude Code says instead of a secret or after it, in a line of several words.
+const NOTICE = /^\W*(?:error|warn(?:ing)?|fatal|usage|exit code|shell cwd was|this command modified)\b|\b(?:not found|no such|no output|denied|could not|couldn't|cannot|unable to|is not|isn't|not set|failed|timed out|in (?:the )?background)\b/i
+
+/** What a command prints that is secret by the command alone. After an error, or beside others' output, only a word that stands alone on its line. */
+function byCommand(text: string, told: Told, isError: boolean, out: Span[]) {
+  const known = new Set(told.known)
+  const hide = (from: number, to: number) => {
+    const raw = text.slice(from, to)
+    const start = to - raw.trimStart().length
+    const end = from + raw.trimEnd().length
+    if (end > start && isSecretValue(text.slice(start, end))) out.push({ start, end, text: masked('value'), hit: { kind: 'secret a command printed' }, rank: 5 })
+  }
+  // The lines under way that belong together: a key or a JSON file is one secret.
+  let block = -1
+  const close = (at: number) => {
+    if (block >= 0) hide(block, at)
+    block = -1
+  }
+  for (let at = 0; at <= text.length; ) {
+    const newline = text.indexOf('\n', at)
+    const end = newline < 0 ? text.length : newline
+    const line = text.slice(at, end)
+    const bare = line.trim()
+    const isWord = bare !== '' && !/\s/.test(bare)
+    const lead = told.leads.find(l => line.startsWith(l))
+    if (known.has(bare) || (!isWord && NOTICE.test(bare))) close(at)
+    else if (lead !== undefined) {
+      close(at)
+      hide(at + lead.length, end)
+    } else if (told.isAlone && (isWord || !isError)) {
+      if (block < 0) block = at
+    } else if (bare) {
+      close(at)
+      if (isWord && isMadeWord(bare) && !KNOWN_MIX.test(bare)) hide(at, end)
+    }
+    at = end + 1
+  }
+  close(text.length)
+}
+
 /**
  * Every span to replace, earliest first, none overlapping. Where two overlap,
  * both are hidden, to the end of the longer, under the label of the surer: a
  * token glued to more of a value hides the rest of the value too.
  */
-export function findSpans(text: string): Span[] {
+export function findSpans(text: string, told?: Told, isError = false): Span[] {
   if (!text) return []
   const all = [...givenAway(text), ...givenAwayUnderColor(text)]
+  if (told) byCommand(text, told, isError, all)
   shapes(text, all)
   let spans = all.filter(s => s.end > s.start)
   spans.sort((a, b) => a.start - b.start || a.rank - b.rank || b.end - a.end)
@@ -1732,8 +1785,8 @@ export function findSpans(text: string): Span[] {
 }
 
 /** The text with every secret replaced, and what was found. The same string when nothing was. */
-export function redactText(text: string): { text: string; hits: Hit[] } {
-  const spans = findSpans(text)
+export function redactText(text: string, told?: Told, isError = false): { text: string; hits: Hit[] } {
+  const spans = findSpans(text, told, isError)
   if (!spans.length) return { text, hits: [] }
   let out = ''
   let at = 0
@@ -1750,9 +1803,9 @@ type Block = { type: string; [field: string]: unknown }
 
 // Text blocks next to each other are read as one text, so a secret split
 // between two of them is still found; each block keeps its own part.
-function redactRun(texts: readonly string[]): { texts: string[]; hits: Hit[] } | undefined {
+function redactRun(texts: readonly string[], told?: Told, isError = false): { texts: string[]; hits: Hit[] } | undefined {
   const joined = texts.join('')
-  const spans = findSpans(joined)
+  const spans = findSpans(joined, told, isError)
   if (!spans.length) return undefined
   const out: string[] = []
   let offset = 0
@@ -1775,7 +1828,10 @@ function redactRun(texts: readonly string[]): { texts: string[]; hits: Hit[] } |
   return { texts: out, hits: spans.map(s => s.hit) }
 }
 
-function redactBlocks(blocks: readonly Block[]): { blocks: Block[]; hits: Hit[] } | undefined {
+/** What the command of a call said, by the call's id. */
+type ToldBy = (id: unknown) => Told | undefined
+
+function redactBlocks(blocks: readonly Block[], toldBy?: ToldBy, told?: Told, isError = false): { blocks: Block[]; hits: Hit[] } | undefined {
   const result = [...blocks]
   const hits: Hit[] = []
   let changed = false
@@ -1785,7 +1841,7 @@ function redactBlocks(blocks: readonly Block[]): { blocks: Block[]; hits: Hit[] 
     if (b.type === 'text' && typeof b.text === 'string') {
       let end = k
       while (end < blocks.length && blocks[end]!.type === 'text' && typeof blocks[end]!.text === 'string') end++
-      const run = redactRun(blocks.slice(k, end).map(x => x.text as string))
+      const run = redactRun(blocks.slice(k, end).map(x => x.text as string), told, isError)
       if (run) {
         run.texts.forEach((text, j) => (result[k + j] = { ...blocks[k + j]!, text }))
         hits.push(...run.hits)
@@ -1826,14 +1882,14 @@ function redactBlocks(blocks: readonly Block[]): { blocks: Block[]; hits: Hit[] 
           changed = true
         }
       } else if (typeof content === 'string') {
-        const r = redactText(content)
+        const r = redactText(content, toldBy?.(b.tool_use_id), b.is_error === true)
         if (r.hits.length) {
           result[k] = { ...b, content: r.text }
           hits.push(...r.hits)
           changed = true
         }
       } else if (Array.isArray(content)) {
-        const inner = redactBlocks(content as Block[])
+        const inner = redactBlocks(content as Block[], undefined, toldBy?.(b.tool_use_id), b.is_error === true)
         if (inner) {
           result[k] = { ...b, content: inner.blocks }
           hits.push(...inner.hits)
@@ -1847,14 +1903,14 @@ function redactBlocks(blocks: readonly Block[]): { blocks: Block[]; hits: Hit[] 
 }
 
 /** A row with its secrets replaced, or the very same row when it has none. */
-export function redactMessage<M extends { content: unknown }>(message: M): { message: M; hits: Hit[] } {
+export function redactMessage<M extends { content: unknown }>(message: M, toldBy?: ToldBy): { message: M; hits: Hit[] } {
   // The Messages API lets content be one string as well as a list of blocks.
   if (typeof message.content === 'string') {
     const r = redactText(message.content)
     return r.hits.length ? { message: { ...message, content: r.text }, hits: r.hits } : { message, hits: [] }
   }
   if (!Array.isArray(message.content)) return { message, hits: [] }
-  const r = redactBlocks(message.content as Block[])
+  const r = redactBlocks(message.content as Block[], toldBy)
   return r ? { message: { ...message, content: r.blocks }, hits: r.hits } : { message, hits: [] }
 }
 
@@ -1929,6 +1985,7 @@ const plural = (kind: string, n: number) => {
   if (kind === 'password in a netrc file') return `${n} passwords in netrc files`
   if (kind === 'password in a pgpass file') return `${n} passwords in pgpass files`
   if (kind === 'password in SQL') return `${n} passwords in SQL`
+  if (kind === 'secret a command printed') return `${n} secrets a command printed`
   return `${n} ${kind}s`
 }
 

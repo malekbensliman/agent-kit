@@ -30,10 +30,13 @@ such as `[GitHub token hidden by the cockpit]`, and tells you in one line. Keys
 that are public by design, such as Firebase web API keys, stay as they are.
 
 It screens what tools, hooks and other sessions send Claude, not what you type
-or what Claude writes. It knows credentials by their shape and by the names they
-stand under, so one with neither gets through. It can't tell a made-up password
-in a test from a real one. It hides both, and an edit that needs that line may
-fail.
+or what Claude writes. It knows credentials by their shape, by the names they
+stand under, and by the command that prints them: `op read …`, `printenv
+API_KEY`, `echo "$DB_PASSWORD"`, and the same from gcloud, Firebase, AWS,
+kubectl, Vault, Doppler and the Mac's keychain. One with none of these gets
+through, and so does a password made of plain words when other commands print
+beside it. It can't tell a made-up password in a test from a real one. It hides
+both, and an edit that needs that line may fail.
 
 ## Handoffs
 

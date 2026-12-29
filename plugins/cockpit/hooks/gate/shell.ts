@@ -42,6 +42,8 @@ export type Simple = {
   inputFiles: string[]
   /** Files its output goes to: `cat > deploy.sh`. */
   outputFiles: string[]
+  /** What it prints goes to a file: `> x`, not `2> x`, which only takes its errors away. */
+  isToFile?: boolean
   /** The command before it in a pipeline, which writes its stdin. */
   pipeFrom?: Simple
   /** It runs inside a `$(…)` or backticks, so its output is a word of another command. */
@@ -63,7 +65,7 @@ export type Script = {
 
 type Token =
   | { kind: 'word'; word: Word }
-  | { kind: 'op'; op: string; heredoc?: Heredoc }
+  | { kind: 'op'; op: string; heredoc?: Heredoc; fd?: string }
 
 const OPS = ['&&', '||', ';;&', ';;', ';&', '|&', '&>>', '&>', '>>', '>|', '>&', '<<<', '<<-', '<<', '<&', '<>', '>', '<', '|', '&', ';', '(', ')']
 const REDIRECTS = new Set(['&>>', '&>', '>>', '>|', '>&', '<<<', '<<-', '<<', '<&', '<>', '>', '<'])
@@ -194,6 +196,8 @@ function lex(text: string, isPowerShell: boolean): Lexed {
   const n = text.length
   // Just past a word or a `)`, where the shell may read on in the same word: `<(a)#b` is one, `(a)#b` isn't.
   let joint = -1
+  // The number before a redirect: `2` of `2> errors.txt`.
+  let fd: string | undefined
 
   const readHeredocs = () => {
     for (const h of pending.splice(0)) {
@@ -273,7 +277,8 @@ function lex(text: string, isPowerShell: boolean): Lexed {
     }
     const op = OPS.find(o => text.startsWith(o, i))
     if (op) {
-      const token: Token & { kind: 'op' } = { kind: 'op', op }
+      const token: Token & { kind: 'op' } = { kind: 'op', op, ...(fd ? { fd } : {}) }
+      fd = undefined
       tokens.push(token)
       i += op.length
       if (op === ')') joint = i
@@ -288,9 +293,9 @@ function lex(text: string, isPowerShell: boolean): Lexed {
       continue
     }
     // A redirect's file descriptor: `2>&1`.
-    const fd = /^\d+(?=[<>])/.exec(text.slice(i, i + 4))
+    fd = /^\d+(?=[<>])/.exec(text.slice(i, i + 4))?.[0]
     if (fd) {
-      i += fd[0].length
+      i += fd.length
       continue
     }
     const word = readWord()
@@ -545,7 +550,10 @@ export function readScript(given: string, isPowerShell = false, depth = 0): Scri
       if (target?.kind === 'word') {
         if (t.op === '<<<') io.stdin.push(target.word.text)
         if (t.op === '<') io.inputFiles.push(target.word.text)
-        if (OUTPUTS.has(t.op)) io.outputFiles.push(target.word.text)
+        if (OUTPUTS.has(t.op)) {
+          io.outputFiles.push(target.word.text)
+          if ((t.fd ?? '1') === '1' && !/^\/dev\/(?:std|tty|fd)/.test(target.word.text)) io.isToFile = true
+        }
         // The heredoc's delimiter word was read as part of the op.
         if (t.op !== '<<' && t.op !== '<<-') k++
       }
@@ -604,7 +612,7 @@ export function readScript(given: string, isPowerShell = false, depth = 0): Scri
   return { items, isUnsure, comments, lists }
 }
 
-type IO = { stdin: string[]; heredocs: Heredoc[]; inputFiles: string[]; outputFiles: string[] }
+type IO = Pick<Simple, 'stdin' | 'heredocs' | 'inputFiles' | 'outputFiles' | 'isToFile'>
 
 function toSimple(raw: Word[], io: IO, lists: string[] = []): Simple | undefined {
   let words = raw
