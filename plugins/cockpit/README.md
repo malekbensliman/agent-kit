@@ -24,9 +24,6 @@ claude plugin marketplace add malekbensliman/agent-kit
 claude plugin install cockpit@agent-kit
 ```
 
-The repository is private, so git must be able to read it. If the first line fails, run
-`gh auth login`, then `gh auth setup-git`, and try again.
-
 Then start Claude Code. In a fullscreen terminal at least 144 columns wide, the sidebar
 opens by itself. If it doesn't, type `/cockpit`. The cockpit is built against Claude Code
 2.1.358, so update Claude Code if yours is older.
@@ -87,7 +84,7 @@ another plugin has the name.
 
 ## It asks before anything risky
 
-![The human gate stops "make deploy" and asks for the name of the production project](docs/pictures/gate.png)
+![The human gate stops "make deploy", which goes to production, with Stop as the first choice](docs/pictures/gate.png)
 
 **The human gate** reads each command before it runs. One that would deploy, migrate a
 database, push to main or publish waits for your answer, in auto mode too. If it looks
@@ -185,3 +182,7 @@ marks and no pictures. If your font has Nerd Font icons, choose them in `/config
 ```bash
 claude --plugin-dir ~/src/agent-kit/plugins/cockpit
 ```
+
+## License
+
+[MIT](LICENSE).

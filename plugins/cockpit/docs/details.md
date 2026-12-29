@@ -143,16 +143,6 @@ A session with no record shows `env unrecorded`. That is the right answer, not a
 fault: nothing has said where its commands go. Without mise the hook does nothing,
 and your variables stay as you set them.
 
-## If you have the devbar
-
-The cockpit replaces the devbar from coredotfiles. With both on you see the targets
-twice, and `/handoff` stays the devbar's. Turn the devbar off; the same line with
-`enable` brings it back:
-
-```bash
-claude plugin disable devbar@coredotfiles
-```
-
 ## Test it
 
 `bash check.sh`, at the root of the repository, runs every check. For the
