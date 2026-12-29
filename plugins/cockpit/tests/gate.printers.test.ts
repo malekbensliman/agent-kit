@@ -31,6 +31,8 @@ test('a command that prints one secret and nothing else has its whole output hid
     'op read op://v/i/f | grep . | sort',
     'op read op://v/i/f | xargs echo',
     'echo `op read op://v/i/f`',
+    "bash -c 'echo $(op read op://v/i/f)'",
+    'bash -c \'T=$(op read op://v/i/f); echo "$T"\'',
     'A=$(op read op://v/i/f); D=$(date); echo "$A"',
     'echo "${API_KEY%x}"',
     'echo "${API_KEY:+$API_KEY}"',
@@ -81,6 +83,12 @@ test('an error stays readable, and a value before it is hidden', () => {
 test('beside another command’s output, only a word that looks made and stands alone is hidden', () => {
   expect(after('npm run build && printenv API_KEY', `built in 3s\ndist/index-a1b2.js\n${MADE}`)).toBe(`built in 3s\ndist/index-a1b2.js\n${NOTE}`)
   expect(after('ls; echo "key: $API_KEY"', `a.ts\nkey: ${V}`)).toBe(`a.ts\nkey: ${NOTE}`)
+})
+
+test('a filter only tells about a secret when the whole of it does', () => {
+  const secret = 'gcloud secrets versions access latest --secret=x | '
+  for (const filter of ["jq '{pw, type}'", "jq -r '.pw, length'", "jq -r 'to_entries[] | .value.key'", "awk '{print $0, length}'", 'awk length', "jq -r --arg type type '.pw'", 'jq -r -f keys']) expect(after(secret + filter, V), filter).toBe(NOTE)
+  for (const filter of ["jq 'keys'", "jq -rc 'keys'", "jq -r '.db | keys[]'", "jq -r 'keys | join(\",\")'", "jq 'to_entries | .[] | .key'", "jq '.pw | type'", "awk '{ print length($0) }'"]) expect(after(secret + filter, 'user\nhost'), filter).toBe('user\nhost')
 })
 
 test('of a program that reads a secret and isn’t known, only a made word is hidden', () => {
