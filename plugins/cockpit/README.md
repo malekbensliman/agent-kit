@@ -85,12 +85,12 @@ another plugin has the name.
 
 ## It asks before anything risky
 
-![The human gate stops "make deploy", which goes to production, with Stop as the first choice](docs/pictures/gate.png)
+![The human gate stops "make deploy", which goes to production, and asks before it goes on](docs/pictures/gate.png)
 
 **The human gate** reads each command before it runs. One that would deploy, migrate a
 database, push to main or publish waits for your answer, in auto mode too. If it looks
-like production, or the target can't be known, the cockpit asks first, with "Stop" as the
-first choice.
+like production, or the target can't be known, the cockpit asks first: Yes, No or Chat
+about it. After a Yes, Claude Code asks as usual.
 
 Above, Claude was asked to run `make deploy`. The gate looked inside the Makefile, saw
 where it would deploy, and stopped.

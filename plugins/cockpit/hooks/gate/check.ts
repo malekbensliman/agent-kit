@@ -1,8 +1,8 @@
 // The gate's answer at `tool.check`, for a call a rule matched. It never says
 // "allow": a deny from beneath stays a deny, and anything else becomes an ask,
 // which is a person's to settle (no classifier's allow settles it). Production,
-// or a target it can't name, is asked twice: first the person picks the option
-// that names the target, then the engine's own dialog asks as usual. Only that
+// or a target it can't name, is asked twice: first the person says Yes to a
+// question that names the target, then the engine's own dialog asks as usual. Only that
 // second answer lets the call run.
 import type { EngineInterface, NextOrigin, ToolCheckInput, ToolCheckResult } from 'claude-code'
 
@@ -12,12 +12,13 @@ import { chime } from '../shared/sound'
 import { resolveAll } from './resolve'
 import { shown } from './rules'
 import type { Finding } from './rules'
-import { foremost, goOn, isHard, keyOf, questionOf, reasonOf, sentence } from './target'
+import { foremost, isHard, keyOf, questionOf, reasonOf, sentence } from './target'
 import type { Judged } from './target'
 import { closePending, keepAsk, openPending } from './state'
 
-export const STOP = 'Stop'
-export const STOP_AND_SAY = 'Stop and say why'
+export const YES = 'Yes'
+export const NO = 'No'
+export const CHAT = 'Chat about it'
 
 /** Who raised the check, which says whether an ask can reach a person. */
 export type Asker = 'model' | 'query' | 'unasked'
@@ -69,7 +70,7 @@ export async function decide($: EngineInterface, e: ToolCheckInput, origin: Next
     return { decision: 'deny', reason: `${reason}. ${why}, so the cockpit refused it` }
   }
   // One step per target, each showing the call it is for. Targets are counted
-  // by their whole names, never by the option's: four long-named projects are
+  // by their whole names, never cut ones: four long-named projects are
   // four. More than three at once is refused: each would be let on in a row, by habit.
   const targets = [...new Map(hard.map(j => [keyOf(j), j])).values()]
   if (targets.length > 3) return { decision: 'deny', reason: `${reason}. It touches ${targets.length} targets that look like production at once: run them one at a time` }
@@ -83,22 +84,22 @@ export async function decide($: EngineInterface, e: ToolCheckInput, origin: Next
 
   for (const j of targets) {
     const question = questionOf(j)
-    const go = goOn(j)
     const title = j.target.safety === 'unknown' ? 'Target not known' : 'Production'
     await openPending($, { question, title, line: lineOf(j) }).catch(() => undefined)
     let answer: string
     try {
-      // Stop stands first, where the dialog opens: a stray Enter stops the call.
+      // Yes stands first, where the dialog opens: it is the usual answer. A stray Enter still meets the engine's own dialog.
       // The header is a chip of a dozen letters: what makes the step hard.
-      answer = await $.ui.ask(question, { options: [STOP, STOP_AND_SAY, go], header: j.target.safety === 'unknown' ? 'Not known' : 'Production' })
+      answer = await $.ui.ask(question, { options: [YES, NO, CHAT], header: j.target.safety === 'unknown' ? 'Not known' : 'Production' })
     } catch {
       return { decision: 'deny', reason: `${reason}. The cockpit's check was dismissed or couldn't be shown, so nothing ran` }
     } finally {
       await closePending($, question).catch(() => undefined)
     }
-    if (answer === STOP) return { decision: 'deny', reason: `${reason}. The person stopped it at the cockpit's check, so nothing ran` }
-    if (answer === STOP_AND_SAY) return { decision: 'deny', reason: `${reason}. The person stopped it and wants to know more: say what this would change, and where, before trying again` }
-    if (answer !== go) return { decision: 'deny', reason: `${reason}. The person answered "${plain(answer, 300)}" at the cockpit's check, so nothing ran` }
+    if (answer === NO) return { decision: 'deny', reason: `${reason}. The person stopped it at the cockpit's check, so nothing ran` }
+    if (answer === CHAT) return { decision: 'deny', reason: `${reason}. The person wants to talk about it first, so nothing ran: say what this would change, and where, and wait for their answer before trying again` }
+    // Typed under Other it counts too, in any case.
+    if (answer.trim().toLowerCase() !== 'yes') return { decision: 'deny', reason: `${reason}. The person answered "${plain(answer, 300)}" at the cockpit's check, so nothing ran` }
   }
   await keepAsk($, { ...ask, isPassed: true }).catch(() => undefined)
   return { decision: 'ask', reason: `${reason}. The person chose to go on at the cockpit's check` }
