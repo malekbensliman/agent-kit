@@ -997,6 +997,46 @@ test("the line for the person names the review's kinds in words that read, one a
   expect(hitsInWords(redactText(text.split('\n').filter((_, k) => k % 2 === 0).join('\n')).hits)).toBe('1 password in a netrc file, 1 password in SQL, 1 authorization header')
 })
 
+// ── cookies ──
+
+test('a cookie that signs somebody in is hidden, and the others beside it stay', () => {
+  goes([
+    [`Cookie: session=${S}; theme=dark; _ga=GA1.2.1234567890.1700000000`, `Cookie: session=${V}; theme=dark; _ga=GA1.2.1234567890.1700000000`],
+    [`< set-cookie: sid=s%3A${S}.${S}; Path=/; Max-Age=3600; HttpOnly`, `< set-cookie: sid=${V}; Path=/; Max-Age=3600; HttpOnly`],
+    [`Set-Cookie: a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT, sid=${S}`, `Set-Cookie: a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT, sid=${V}`],
+    [`curl -H 'Cookie: sid=${S}' https://x.com`, `curl -H 'Cookie: sid=${V}' https://x.com`],
+    [`{"cookie": "theme=dark; JSESSIONID=${S}", "accept": "*/*"}`, `{"cookie": "theme=dark; JSESSIONID=${V}", "accept": "*/*"}`],
+    [`{"headers": "{\\"cookie\\": \\"sid=${S}\\"}"}`, `{"headers": "{\\"cookie\\": \\"sid=${V}\\"}"}`],
+    [`'set-cookie': [\n  'a=1; Path=/',\n  'sid=${S}; Secure'\n]`, `'set-cookie': [\n  'a=1; Path=/',\n  'sid=${V}; Secure'\n]`],
+    [` 1→"set-cookie": [\n 2→  "a=1",\n 3→  "sid=${S}"\n`, ` 1→"set-cookie": [\n 2→  "a=1",\n 3→  "sid=${V}"\n`],
+    [`Cookie: sid="${S}"; b=2`, `Cookie: sid="${V}"; b=2`],
+    // A name that says nothing: the value has to read like chance. One that says session: a digit is enough.
+    [`Cookie: visitor=${S}; sessionid=abc123`, `Cookie: visitor=${V}; sessionid=${V}`],
+    [`Cookie: sid=${S.repeat(400)}; b=2\nHost: a.com`, `Cookie: sid=${V}; b=2\nHost: a.com`],
+  ])
+  stays([
+    'Cookie: theme=dark; lang=en-US; _fbp=fb.1.1700000000000.1234567890',
+    'Set-Cookie: seen=1; Max-Age=31536000; Domain=.a1b2c3.example.com; Path=/; SameSite=Lax',
+    'Set-Cookie: sid=; Max-Age=0; Path=/',
+    'set-cookie: logged_in=yes; path=/',
+    'Cookie: session=<your-session>',
+    'Cookie: sid=$SID',
+    'cookie: `sid=${jar["sid9"]}`',
+    "headers: { cookie: 'session=' + token9 }",
+    'cookie: req.headers.cookie',
+    'Vary: Cookie, Accept-Encoding',
+    'Cookie: the header a browser sends back, to keep a session',
+  ])
+  expect(hitsInWords(redactText(`Cookie: sid=${S}; csrf=${S}`).hits)).toBe('the values of sid and csrf')
+})
+
+for (const unit of ['cookie:', 'cookie: a=', 'cookie:a=b;', 'cookie: "a=1", ', 'cookie: [ ', 'Set-Cookie: expires=Wed, ']) {
+  test(`cookies are read in even time: ${JSON.stringify(unit)}`, { timeoutMs: 60_000 }, () => {
+    const { isEven, said } = growsEvenly(repeated(unit), 32_000)
+    expect(isEven, said).toBe(true)
+  })
+}
+
 // ── fault 34 ──
 
 const HEX = 'c0ffee1234' + '5678deadbe'
