@@ -61,6 +61,8 @@ export type Script = {
   comments: string[]
   /** Words it reads as data: `for` lists, `case` patterns, `[[ … ]]` tests, function names. */
   lists: string[]
+  /** The functions it defines, by name. */
+  functions: string[]
 }
 
 type Token =
@@ -461,13 +463,14 @@ function collapsed(text: string): string {
 
 /** The simple commands a script runs, in the order it runs them. */
 export function readScript(given: string, isPowerShell = false, depth = 0): Script {
-  if (typeof given !== 'string') return { items: [], isUnsure: true, comments: [], lists: [] }
+  if (typeof given !== 'string') return { items: [], isUnsure: true, comments: [], lists: [], functions: [] }
   const text = depth > 0 ? collapsed(given) : given
-  if (text.length > MAX_SCRIPT || depth > MAX_DEPTH) return { items: [], isUnsure: true, comments: [], lists: [] }
+  if (text.length > MAX_SCRIPT || depth > MAX_DEPTH) return { items: [], isUnsure: true, comments: [], lists: [], functions: [] }
   const lexed = lex(text, isPowerShell)
   const items: Item[] = []
   const comments = [...lexed.comments]
   const lists: string[] = []
+  const functions: string[] = []
   let isUnsure = lexed.isUnsure
   // A substitution's commands run before the command that holds it.
   for (const sub of lexed.subs) {
@@ -476,6 +479,7 @@ export function readScript(given: string, isPowerShell = false, depth = 0): Scri
     items.push({ kind: 'open' }, ...inner.items, { kind: 'close' })
     comments.push(...inner.comments)
     lists.push(...inner.lists)
+    functions.push(...inner.functions)
     isUnsure ||= inner.isUnsure
   }
 
@@ -504,7 +508,7 @@ export function readScript(given: string, isPowerShell = false, depth = 0): Scri
       caseDepth--
       isPattern = false
     }
-    const simple = toSimple(words, io, lists)
+    const simple = toSimple(words, io, lists, functions)
     words = []
     io = { stdin: [], heredocs: [], inputFiles: [], outputFiles: [] }
     if (simple) {
@@ -566,6 +570,7 @@ export function readScript(given: string, isPowerShell = false, depth = 0): Scri
       // `name() {` defines a function: its body is read as commands below.
       if (tokens[k + 1]?.kind === 'op' && (tokens[k + 1] as { op: string }).op === ')' && words.length === 1) {
         lists.push(words[0]!.text)
+        functions.push(words[0]!.text)
         words = []
         k++
         continue
@@ -612,12 +617,12 @@ export function readScript(given: string, isPowerShell = false, depth = 0): Scri
   }
   flush(';')
   if (parens > 0 || caseDepth > 0 || isTest) isUnsure = true
-  return { items, isUnsure, comments, lists }
+  return { items, isUnsure, comments, lists, functions }
 }
 
 type IO = Pick<Simple, 'stdin' | 'heredocs' | 'inputFiles' | 'outputFiles' | 'isToFile'>
 
-function toSimple(raw: Word[], io: IO, lists: string[] = []): Simple | undefined {
+function toSimple(raw: Word[], io: IO, lists: string[], functions: string[]): Simple | undefined {
   let words = raw
   // Keywords that only lead into a command: `if firebase deploy; then …`.
   // Cut once, however many stand there: a megabyte of `{ ` is one cut, not one for each.
@@ -629,7 +634,10 @@ function toSimple(raw: Word[], io: IO, lists: string[] = []): Simple | undefined
   skipKeywords()
   // `function name { … }`: the body is the command.
   if (isKeyword(words[0], 'function')) {
-    if (words[1]) lists.push(words[1].text)
+    if (words[1]) {
+      lists.push(words[1].text)
+      functions.push(words[1].text)
+    }
     words = words.slice(2)
     skipKeywords()
   }

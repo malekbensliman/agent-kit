@@ -11,7 +11,7 @@ import { INTERPRETERS, packageBin, programName, readCalls, sqliteDots } from './
 import { AWKS, scriptRuns, SEDS } from './make'
 import { actOfName, asProgram, count, mentionsIn, mentionsOf, nameParts, scanWords, spoken, unaccounted } from './mentions'
 import type { Mention, Watched } from './mentions'
-import type { Call } from './calls'
+import type { Call, Calls } from './calls'
 import { byHost, saysProduction } from './target'
 
 export type Kind = 'Firebase' | 'Google Cloud' | 'Migrations' | 'Pushes to main' | 'Publishes' | 'Other deploys' | 'Tasks' | 'MCP tools' | 'Unreadable'
@@ -1723,16 +1723,50 @@ function isPrinter(call: Call): boolean {
   return PRINTERS.has(p)
 }
 
+// Those that only print, whatever words they are handed and whatever variables are set: `find "$@"` may be given `-exec`, and git starts what `PAGER` names.
+const PRINTS_ANY = new Set('echo printf cat head tail wc ls grep egrep fgrep jq uniq cut tr diff nl column fold basename dirname realpath test [ true false'.split(' '))
+
+type Functions = {
+  isOne: (call: Call) => boolean
+  /** Nothing in the whole command does anything but print. */
+  isPrinting: boolean
+  /** One reads a pipe or a heredoc, and may run it. */
+  runsInput: boolean
+}
+
+/**
+ * Which calls are of a function the command defines, and what those may do. A
+ * function runs its body with words the reader doesn't follow into it
+ * (`g(){ grep -n "$1" docs; }; g vercel`), so its calls only print when the
+ * whole command holds nothing but calls like it and programs known to print.
+ */
+function functionsOf(read: Calls, command: string): Functions {
+  const names = new Set(read.functions)
+  const isOne = (call: Call) => names.size > 0 && !call.isDynamic && names.has(call.line.split(' ', 1)[0]!)
+  if (!names.size) return { isOne, isPrinting: false, runsInput: false }
+  // `rg` runs a program for `--pre` and `--hostname-bin`: no option may reach it that the reader can't see whole.
+  const hasOptions = read.calls.some(c => isOne(c) && c.args.some(a => /(?:^|\s)-/.test(a)))
+  const prints = (call: Call) =>
+    !call.prefix && !call.isPipedToShell && !call.isDynamic && !call.hasHiddenArgs &&
+    (isOne(call) || PRINTS_ANY.has(call.program) || (call.program === 'rg' && !hasOptions && !call.args.some(a => /^--(?:pre|hostname)|^-.*[$`]/.test(a))))
+  // What the reader took off a program's front runs things too (`source`, `at now`, `make -f -`, a bare `sh`), but for a shell whose text it read.
+  const isRead = read.wrappers.every(w => /^(?:ba|z|da)?sh -[a-z]*c$/.test(w))
+  const isPrinting = isRead && !read.isUnsure && !read.blind.length && !read.fetched.length && !read.code.length && read.calls.every(prints)
+  // `echo … | (r)` too, where the reader loses the pipe.
+  return { isOne, isPrinting, runsInput: !isPrinting && (/\|&?\s*\(/.test(command) || read.calls.some(c => isOne(c) && (c.hasPipedInput || c.input !== undefined))) }
+}
+
 // What a `${…}` or a `$(…)` holds is no word of the call it stands in: what it
 // substitutes runs as calls of its own, which account for themselves.
 const bare = (line: string) => line.replace(/\$\{[^}]*\}*|\$\(…\)|`…`|<\(…\)/g, ' ')
 
 // The mentions one call accounts for. `isBlind`: text the reader couldn't
 // follow is run somewhere in the command, so nothing is excused for only printing.
-function accountsOf(call: Call, isFound: boolean, isBlind: boolean): Mention[] {
+function accountsOf(call: Call, isFound: boolean, isBlind: boolean, functions: Functions): Mention[] {
   if (call.isDynamic) return []
   if (isFound) return beyond(call, call.line)
   if (isBlind) return []
+  if (functions.isOne(call) || functions.runsInput) return functions.isPrinting ? beyond(call, bare(call.line)) : []
   if (isPrinter(call)) return beyond(call, bare(call.line))
   if (((INERT.has(call.program) && !runsMore(call)) || isOnlyChecking(call)) && !call.isPipedToShell) return beyond(call, bare(call.line))
   // Code that only prints, and the sentences a script in another language is handed.
@@ -1848,6 +1882,7 @@ export function judgeShell(command: string, isPowerShell = false): { findings: F
   if (!need.size && !RUNS_TASK.test(command) && !(/[$`]|xargs/.test(command) && command.split(NOT_A_NAME).some(isWatchedWord)) && !CODE_WATCHED.test(command) && !RUNS_UNSEEN.test(command)) return { findings: [] }
   const read = readCalls(command, isPowerShell)
   const isBlind = read.blind.length > 0
+  const functions = functionsOf(read, command)
   const findings: Finding[] = []
   const have: Mention[] = []
   // What a `$(…)` prints is run where it stands in a command's words, as the
@@ -1872,8 +1907,8 @@ export function judgeShell(command: string, isPowerShell = false): { findings: F
     const asks = all.filter(f => !f.isQuiet).length
     if (isFed && call.isSubstituted && !asks) continue
     // Where the reader isn't sure (a quote that never closes), only a judged call accounts.
-    if (!read.isUnsure || asks) have.push(...accountsOf(call, asks > 0, isBlind))
-    else if (!isPrinter(call)) have.push(...accountsOf(call, false, isBlind))
+    if (!read.isUnsure || asks) have.push(...accountsOf(call, asks > 0, isBlind, functions))
+    else if (!isPrinter(call)) have.push(...accountsOf(call, false, isBlind, functions))
   }
   // `curl … | sh`, `base64 -d … | sh`: text that is fetched or decoded and run as it arrives.
   if (read.fetched.length) {
@@ -1886,7 +1921,7 @@ export function judgeShell(command: string, isPowerShell = false): { findings: F
     findings.push(...found)
     have.push(...mentionsOf(c.text, WATCH).filter(m => found.length > 0 || m.startsWith('* ')))
   }
-  if (!read.isUnsure) for (const text of [...read.comments, ...read.data.map(d => d.text), ...read.values, ...read.lists, ...read.files, ...read.wrappers.map(bare)]) have.push(...mentionsOf(text, WATCH))
+  if (!read.isUnsure) for (const text of [...read.comments, ...(functions.runsInput ? [] : read.data.map(d => d.text)), ...read.values, ...read.lists, ...read.files, ...read.wrappers.map(bare)]) have.push(...mentionsOf(text, WATCH))
   const missing = unaccounted(need, count(have))
   // Text that is run by a road the reader can't follow: a pipe or a file into a
   // shell, or what a `$(…)` prints where a command or its words stand.
