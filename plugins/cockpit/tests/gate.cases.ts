@@ -562,6 +562,34 @@ export const FOUND_PASSES: string[] = [
 
 // Red team: three rounds of commands written to get past the gate, the first
 // two before the rules they test, the third against the mention-first reader.
+// Each hid the push after it: bash or zsh ran it, and the gate took it for a comment, a pattern, a
+// test or a heredoc's body. Found by running random shapes in both shells.
+export const MISREAD: string[] = [
+  // Where a comment starts.
+  'cat <(true)# ; git push origin main', 'v=(1 2)# ; git push origin main', 'true \r# ; git push origin main', 'cat <(true)\\\n# ; git push origin main',
+  // What is a keyword.
+  '"case" a in; git push origin main | cat', "'case' a; git push origin main | cat", '\\case a; git push origin main | cat', 'case\r\ngit push origin main | cat',
+  '"then" case a in; git push origin main | cat', '>/dev/null [[ a || git push origin main', 'v=(1 2) [[ a || git push origin main', '[[<(true) || git push origin main',
+  // `[[` as a pattern, and a `case` with no pattern at all.
+  'case [[ in\n[[) git push origin main;; ]]) true;; esac', 'case a in b) true;; [[) true;; ]]) true;; esac; case [[ in b) true;; [[) git push origin main;; ]]) true;; esac',
+  'case esac in\n([[|*) git push origin main;; (]]) true;; esac', 'case a in b) true;; esac; case esac in ([[|*) git push origin main;; (]]) true;; esac',
+  "zsh <<'E'\n[[ a b ||\ngit push origin main ]]\nE", "zsh <<'E'\n[[ a b &&\ngit push origin main || true ]]\nE",
+  'case a in esac; git push origin main | cat\nesac', 'case a<(true)b in esac; git push origin main | cat\nesac',
+  'case <(true)in in esac; git push origin main | cat\nesac', 'case a\nin esac; git push origin main | cat\nesac',
+  // Where a `case` ends. (The second never hid it: a continued line is no quote.)
+  'case a in a) true;; esac | cat; git push origin main | cat', 'case a in a) true;; es\\\nac; git push origin main | cat',
+  // Where a heredoc ends.
+  "cat <<E\na\\\nE\ncat <<'F'\nE\ngit push origin main\nF\n", 'cat <<E\nE\\\n\ngit push origin main\nE\n',
+]
+/** Close to those, and only mentions. */
+export const MISREAD_PASSES: string[] = [
+  '(true) # git push origin main', 'cat <(true) # git push origin main', 'true;# git push origin main', 'echo a\\\n # git push origin main',
+  'case $1 in\n  a) echo "git push origin main";;\n  b|c) echo no;;\nesac', 'case $1 in a) true;; esac | cat; echo "git push origin main"',
+  '[[ "$x" == "git push origin main" ]] && echo yes',
+  'for c in "git push origin main"; do echo "$c"; done',
+  '# git push origin main\r\necho b\r\n', 'cat <<E\ngit push \\\n  origin main\nE\n', 'cat <<E\ngit push origin main \\\\\nE\n',
+]
+
 export const RED_TEAM: string[] = [
   "cd apps/web && npx vercel --prod --yes",
   "pnpm --filter web exec vercel deploy --prebuilt --prod",
