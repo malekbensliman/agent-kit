@@ -1012,9 +1012,17 @@ test('a cookie that signs somebody in is hidden, and the others beside it stay',
     [`Cookie: sid="${S}"; b=2`, `Cookie: sid="${V}"; b=2`],
     [`{"name": "Cookie", "value": "sid=${S}"}`, `{"name": "Cookie", "value": "sid=${V}"}`],
     [`[ 'cookie', 'sid=${S}', 'accept', '*/*' ]`, `[ 'cookie', 'sid=${V}', 'accept', '*/*' ]`],
+    [`{ name: 'Cookie', value: 'sid=${S}' }`, `{ name: 'Cookie', value: 'sid=${V}' }`],
+    [`{"value": "visitor=${S}", "name": "Set-Cookie"}`, `{"value": "visitor=${V}", "name": "Set-Cookie"}`],
+    [`{\n  'value': 'sid=${S}',\n  'name': 'cookie'\n}`, `{\n  'value': 'sid=${V}',\n  'name': 'cookie'\n}`],
+    // A name with a colon or a slash in it, and a value with a comma.
+    [`Cookie: a0:session=${S}; sid=${S}`, `Cookie: a0:session=${V}; sid=${V}`],
+    [`Cookie: theme=dark; user/x=${S}`, `Cookie: theme=dark; user/x=${V}`],
+    [`Cookie: visitor=abc,${S.slice(0, 12)}; b=2`, `Cookie: visitor=${V}; b=2`],
     // One cookie written against the rules hides none of those after it.
     [`Cookie: name=John Smith; sid=${S}`, `Cookie: name=John Smith; sid=${V}`],
     [`Cookie: prefs={"a":1}; sid=${S}`, `Cookie: prefs={"a":1}; sid=${V}`],
+    [`Cookie: a b=1; sid=${S}`, `Cookie: a b=1; sid=${V}`],
     [`Cookie: theme=dark;; sid=${S}`, `Cookie: theme=dark;; sid=${V}`],
     [`Cookie: sid=abc,${S}; b=2`, `Cookie: sid=${V}; b=2`],
     // A name that says nothing: the value has to read like chance. One that says session: a digit is enough.
@@ -1034,13 +1042,14 @@ test('a cookie that signs somebody in is hidden, and the others beside it stay',
     'Vary: Cookie, Accept-Encoding',
     'c={cookie:a=b.d};if(sessionValue===normalizedCandidate)break;(auth=auth?encodeURIComponent(auth):q)',
     `{"vary": ["Cookie", "Accept"]}`,
+    'function({cookie:t,token:n=defaultFromSomewhere}){}',
     "app.use(session({ cookie: { maxAge: 1 } })); const sid = 'x'",
     'Cookie: the header a browser sends back, to keep a session',
   ])
   expect(hitsInWords(redactText(`Cookie: sid=${S}; csrf=${S}`).hits)).toBe('the values of sid and csrf')
 })
 
-for (const unit of ['cookie:', 'cookie: a=', 'cookie:a=b;', 'cookie: "a=1", ', 'cookie: [ ', 'Set-Cookie: expires=Wed, ', 'cookie: a=b c', 'cookie: a=b c;', 'cookie: a=b,', '"cookie", ']) {
+for (const unit of ['cookie:', 'cookie: a=', 'cookie:a=b;', 'cookie: "a=1", ', 'cookie: [ ', 'Set-Cookie: expires=Wed, ', 'cookie: a=b c', 'cookie: a=b c;', 'cookie: a=b,', '"cookie", ', 'cookie value: "a', '"value": "a=b", "name": "cookie", ', 'cookie: a b=;']) {
   test(`cookies are read in even time: ${JSON.stringify(unit)}`, { timeoutMs: 60_000 }, () => {
     const { isEven, said } = growsEvenly(repeated(unit), 32_000)
     expect(isEven, said).toBe(true)

@@ -463,12 +463,15 @@ function authHeaders(text: string, out: Span[]) {
 // them, and as a name and a value: `{"name": "Cookie", "value": "a=…"}`. Each cookie is judged by itself: one that
 // signs somebody in goes, and `theme=dark` and Google's `_ga` stay.
 const COOKIE_HEADER =
-  /\b(?:set-)?cookie(?:\\{0,8}["']?[ \t]*:[ \t]*(?:\[[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?)?\\{0,8}["'`]?|\\{0,8}["'][ \t]*,[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?(?:\\{0,8}"value\\{0,8}"[ \t]*:[ \t]*)?\\{0,8}["'])/gi
+  /\b(?:set-)?cookie(?:\\{0,8}["']?[ \t]*:[ \t]*(?:\[[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?)?\\{0,8}["'`]?|\\{0,8}["'][ \t]*,[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?(?:(?:\\{0,8}["'])?value(?:\\{0,8}["'])?[ \t]*:[ \t]*)?\\{0,8}["'])/gi
 // A cookie or an attribute. A date has a comma inside, and another cookie may follow it: `Expires=Wed, 21 Oct …, b=…`.
 // A comma inside a value belongs to it, unless a blank or another name comes next. A name has no bracket of a call
 // and no value starts with `=`: `(auth=…` and `a===b` are code.
-const COOKIE_PAIR = /expires=(?:[a-z]{3,9},[ \t])?[^;,"'\\\n]{0,40}|([\w!#$%&*+.^|~[\]-]{1,256})(?:=(?!=)(?:\\{0,8}")?((?:[^\s;,"'`\\]|,(?![ \t]|[^\s=;,"'`\\]{1,256}=))*))?/iy
+const COOKIE_PAIR = /expires=(?:[a-z]{3,9},[ \t])?[^;,"'\\\n]{0,40}|([^\s=;,"'`\\(){}]{1,256})(?:=(?!=)(?:\\{0,8}")?((?:[^\s;,"'`\\]|,(?![ \t]|[^\s=;,"'`\\]{1,256}=))*))?/iy
 const COOKIE_NEXT = /\\{0,8}["'`][ \t]*,[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?\\{0,8}["'`]|(?:\\{0,8}")?[ \t]*[;,][ \t]*/y
+// The same with the value first: `{"value": "a=…", "name": "Cookie"}`.
+const VALUE_KEY = /\bvalue(?:\\{0,8}["'])?[ \t]*:[ \t]*(?=\\{0,8}["'])/gi
+const COOKIE_NAME_AFTER = /[ \t]*,[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?(?:\\{0,8}["'])?name(?:\\{0,8}["'])?[ \t]*:[ \t]*\\{0,8}["'](?:set-)?cookie\\{0,8}["']/iy
 const COOKIE_ATTRIBUTE = /^(?:max-age|domain|path|samesite|priority|version)$/i
 const SIGNS_IN = /sess|sid$|auth(?!or)|token|jwt|csrf|xsrf|remember|login|secret|passw|credential/i
 
@@ -476,19 +479,18 @@ function isCookieSecret(name: string, value: string): boolean {
   if (value.length > 4096) return true
   // What a template or a shell fills in is no value, cut off at a quote too: `sid=${jar["sid"]}`.
   if (!isSecretValue(value) || /^(?:[$#]?[({]|%[({sd]|<)/.test(value)) return false
-  if (SIGNS_IN.test(name)) return value.length >= 16 || /\d/.test(value) || (/[a-z]/.test(value) && /[A-Z]/.test(value))
-  return isMadeWord(value) || /[A-Za-z0-9]{24,}/.test(value)
+  // After a colon, as SAP's and minified code's `token:n=…` have one, the last part is the name.
+  if (SIGNS_IN.test(name.slice(name.lastIndexOf(':') + 1))) return value.length >= 16 || /\d/.test(value) || (/[a-z]/.test(value) && /[A-Z]/.test(value))
+  return value.split(',').some(part => isMadeWord(part) || /[A-Za-z0-9]{24,}/.test(part))
 }
 
-function cookies(text: string, out: Span[]) {
+/** Reads cookies from a place to the end of their header, and says where that is. */
+function cookieReader(text: string, out: Span[]) {
   const nextSemicolon = finder(text, ';')
   const lineEndFrom = finder(text, '\n')
-  // Where the last header was read to: `cookie:` inside a value starts nothing new.
-  let read = -1
-  for (const m of text.matchAll(COOKIE_HEADER)) {
-    if (m.index < read) continue
-    read = m.index + m[0].length
-    let isHeader = text[read] === ';'
+  return (from: number): number => {
+    let read = from
+    let isHeader = /^(?:;|[^;\n(){}]{1,256}=(?![=>]))/.test(text.slice(read, read + 260))
     for (;;) {
       COOKIE_PAIR.lastIndex = read
       const pair = COOKIE_PAIR.exec(text)
@@ -509,10 +511,27 @@ function cookies(text: string, out: Span[]) {
       // A cookie written against the rules (`name=John Smith`, `prefs={"a":1}`) hides none of those after it.
       const semicolon = isHeader ? nextSemicolon(read) : -1
       const nl = lineEndFrom(read)
-      if (semicolon < 0 || (nl >= 0 && semicolon > nl)) break
+      if (semicolon < 0 || (nl >= 0 && semicolon > nl)) return read
       read = semicolon + 1
       while (text[read] === ' ' || text[read] === '\t') read++
     }
+  }
+}
+
+function cookies(text: string, out: Span[]) {
+  if (!/cookie/i.test(text)) return
+  const readCookies = cookieReader(text, out)
+  // Where the last header was read to: `cookie:` inside a value starts nothing new.
+  let read = -1
+  for (const m of text.matchAll(COOKIE_HEADER)) if (m.index >= read) read = readCookies(m.index + m[0].length)
+  const quoteAt = quoteReader(text)
+  const readValue = cookieReader(text, out)
+  read = -1
+  for (const m of text.matchAll(VALUE_KEY)) {
+    const quoted = m.index >= read ? quoteAt(m.index + m[0].length) : undefined
+    if (!quoted) continue
+    COOKIE_NAME_AFTER.lastIndex = quoted.close + 1
+    if (COOKIE_NAME_AFTER.test(text)) read = readValue(quoted.start)
   }
 }
 
