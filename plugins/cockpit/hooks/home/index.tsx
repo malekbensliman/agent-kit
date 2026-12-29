@@ -15,6 +15,7 @@ import { filesGlance, freshenFiles, readProject } from '../files/glance'
 import { freshenHandoffs, handoffsGlance } from '../handoffs/live'
 import { plain } from '../model'
 import { servicesGlance } from '../services/live'
+import { sessionGlance } from '../session'
 import { afterDrawing } from '../shared/after'
 import type { Glance } from '../shared/glance'
 import { iconsFor } from '../shared/icons'
@@ -65,6 +66,8 @@ async function openByItself($: EngineInterface) {
 
 function glanceOf($: EngineInterface, tab: PageTab): Promise<Glance | undefined> {
   switch (tab) {
+    case 'session':
+      return sessionGlance($)
     case 'files':
       return filesGlance($)
     case 'view':

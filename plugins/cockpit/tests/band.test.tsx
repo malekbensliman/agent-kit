@@ -13,7 +13,7 @@ const RECORDED = recordText({ CLOUDSDK_CORE_PROJECT: 'kiosk-staging', CLOUDSDK_C
 
 // Only the band: a test that counts what is read, drawn or played would
 // count the whole mod's once the other areas stand beside it.
-const ALONE = { filesTab: false, viewTab: false, agentsTab: false, humanGate: false, secretRedactor: false, servicesTab: false, timelineTab: false, stackTab: false, cacheTab: false }
+const ALONE = { filesTab: false, viewTab: false, agentsTab: false, humanGate: false, secretRedactor: false, servicesTab: false, timelineTab: false, sessionTab: false, stackTab: false, cacheTab: false }
 
 const agent = (i: number, status = 'running') => ({
   id: `a${i}`,

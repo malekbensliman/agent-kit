@@ -11,7 +11,7 @@ type Clock = ReturnType<typeof mock.clock>
 const TAB = 'cockpit-agents'
 // The other areas off, for a test that counts list reads, writes or sounds:
 // once all are merged, another area's own read of the list would count too.
-const ALONE = { band: false, filesTab: false, viewTab: false, humanGate: false, secretRedactor: false, servicesTab: false, timelineTab: false, stackTab: false, cacheTab: false }
+const ALONE = { band: false, filesTab: false, viewTab: false, humanGate: false, secretRedactor: false, servicesTab: false, timelineTab: false, sessionTab: false, stackTab: false, cacheTab: false }
 // Made up as the test runs, so no file holds a credential's shape.
 const TOKEN = 'ghp' + '_' + 'x'.repeat(36)
 

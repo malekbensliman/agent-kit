@@ -51,10 +51,11 @@ database or cloud project your commands use.
 
 ![The band: a progress bar at 25%, a line for each of two subagents, and the database host](plugins/cockpit/docs/pictures/band.png)
 
-**Beside the chat, a sidebar** with eight tabs:
+**Beside the chat, a sidebar** with nine tabs:
 
 | Tab | What it shows |
 | --- | --- |
+| **Session** | The questions Claude left with you, what was allowed or refused, and what the last turn did and cost |
 | **Files** | The folder as a tree, and what Claude reads and edits as it happens |
 | **View** | Claude's plan or last answer, typeset, with its formulas and diagrams drawn |
 | **Agents** | A card for each subagent, and a timeline of those that ran side by side |

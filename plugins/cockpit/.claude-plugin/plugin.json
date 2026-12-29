@@ -54,6 +54,12 @@
       "description": "One line per running subagent under the bars: what it is, its model, the tool it runs now",
       "default": true
     },
+    "sessionTab": {
+      "type": "boolean",
+      "title": "Session tab",
+      "description": "Questions Claude left with you, what was allowed or refused, the last turn and a log: /cockpit session",
+      "default": true
+    },
     "filesTab": {
       "type": "boolean",
       "title": "Files tab",

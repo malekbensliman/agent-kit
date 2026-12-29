@@ -16,6 +16,7 @@ const PANE_TITLE = 'Cockpit'
 /** The tabs, in the strip's order: the address each is drawn under, and its name. */
 export const TABS: Readonly<Record<Tab, { id: string; title: string }>> = {
   home: { id: 'cockpit-home', title: 'Home' },
+  session: { id: 'cockpit-session', title: 'Session' },
   files: { id: 'cockpit-files', title: 'Files' },
   view: { id: 'cockpit-view', title: 'View' },
   agents: { id: 'cockpit-agents', title: 'Agents' },

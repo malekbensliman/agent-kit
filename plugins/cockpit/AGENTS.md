@@ -20,7 +20,7 @@ from this folder.
 | Path | What it holds |
 | --- | --- |
 | `hooks/register.tsx` | One import and one call per area, nothing else |
-| `hooks/<area>/` | One area: `band`, `files`, `view`, `agents`, `handoffs`, `gate`, `services`, `timeline`, `stack`, `cache`, and `home`, the sidebar that holds the tabs |
+| `hooks/<area>/` | One area: `band`, `session`, `files`, `view`, `agents`, `handoffs`, `gate`, `services`, `timeline`, `stack`, `cache`, and `home`, the sidebar that holds the tabs |
 | `hooks/env/` | The SessionStart script that gives commands their folder's mise environment and writes the session record |
 | `hooks/model.ts` | Pure logic the band and others share: no `$` |
 | `hooks/shared/` | Commands and files, which tab shows, work after a drawing, whether the terminal draws pictures, icons, the animation clock, sounds, glyphs and colors, credential shapes, the names of files that hold secrets |

@@ -19,6 +19,7 @@ export type Page = {
 }
 
 export const PAGES: readonly Page[] = [
+  { tab: 'session', setting: 'sessionTab', letter: 'e', icon: { nerd: '\u{f0e4}', unicode: '◎' }, color: 'claude', what: 'Questions waiting for you, what was allowed, the last turn' },
   { tab: 'files', setting: 'filesTab', letter: 'f', icon: { nerd: '\u{f07c}', unicode: '▤' }, color: 'suggestion', what: 'The folder as a tree, live while Claude works in it' },
   { tab: 'view', setting: 'viewTab', letter: 'v', icon: { nerd: '\u{f06e}', unicode: '◫' }, color: 'planMode', what: 'Plans and answers, with formulas and diagrams drawn' },
   { tab: 'agents', setting: 'agentsTab', letter: 'a', icon: { nerd: '\u{f0c0}', unicode: '☷' }, color: 'claude', what: 'Who works on what, for how long, and what they said' },
@@ -30,7 +31,7 @@ export const PAGES: readonly Page[] = [
 ]
 
 /** What `/cockpit <word>` takes besides a tab's own name. */
-const OTHER_WORDS: Readonly<Record<string, Tab>> = { subagents: 'agents', answer: 'view', plan: 'view', usage: 'cache', git: 'files' }
+const OTHER_WORDS: Readonly<Record<string, Tab>> = { questions: 'session', log: 'session', subagents: 'agents', answer: 'view', plan: 'view', usage: 'cache', git: 'files' }
 
 /** The tab a word names, if it names one. */
 export function tabOf(word: string): Tab | undefined {

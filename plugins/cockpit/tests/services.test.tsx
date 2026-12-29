@@ -110,7 +110,7 @@ type World = {
 
 // Only this area: a test that counts what goes out, or what is drawn again,
 // would count the whole mod's once the other areas are merged beside it.
-const ALONE = { band: false, agents: false, filesTab: false, viewTab: false, agentsTab: false, humanGate: false, secretRedactor: false, timelineTab: false, stackTab: false, cacheTab: false }
+const ALONE = { band: false, agents: false, filesTab: false, viewTab: false, agentsTab: false, humanGate: false, secretRedactor: false, timelineTab: false, sessionTab: false, stackTab: false, cacheTab: false }
 // A mounted test advances the clock through many ticks, and beside the other
 // areas on a busy machine that has taken over the engine's five seconds.
 const SLOW_MS = 20_000

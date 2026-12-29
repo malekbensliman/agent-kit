@@ -9,7 +9,7 @@
 // ── band ──────────────────────────────────────────────────────────────────────
 
 /** The sidebar's tabs. */
-export type Tab = 'home' | 'files' | 'view' | 'agents' | 'handoffs' | 'services' | 'timeline' | 'stack' | 'cache'
+export type Tab = 'home' | 'session' | 'files' | 'view' | 'agents' | 'handoffs' | 'services' | 'timeline' | 'stack' | 'cache'
 
 export type StepState = 'pending' | 'running' | 'done'
 
@@ -927,6 +927,114 @@ export type CacheCompaction = {
   threshold?: number
 }
 
+// ── session ───────────────────────────────────────────────────────────────────
+
+/** What a turn did, its subagents' work while it ran included. */
+export type SessionTally = {
+  requests: number
+  calls: number
+  edits: number
+  /** The files edited, as the tools named them. */
+  files: string[]
+  agents: number
+  consults: number
+  errors: number
+  refused: number
+}
+
+/** A turn of the main conversation: running, or the last one that ended. */
+export type SessionTurn = {
+  id: string
+  startedAt: number
+  endedAt?: number
+  durationMs?: number
+  reason?: string
+  /** What the session had cost as it started, and once it ended. Absent when that wasn't read. */
+  costFrom?: number
+  costTo?: number
+  /** A model whose price isn't known is in the cost. */
+  isRough?: boolean
+  tally: SessionTally
+}
+
+/** One permission check on a call: the verdict, who gave it, and how the call ended. */
+export type SessionCheck = {
+  id: string
+  at: number
+  /** The agent whose call it was, '' for Claude's own. */
+  by: string
+  /** The call in a few words, credentials covered. */
+  what: string
+  decision: 'allow' | 'ask' | 'deny'
+  /** The rule, the plugin or the reason that decided. */
+  why?: string
+  /** Who settled an ask, when that is known. `the app`: the program that runs the session, through its own dialog or none. */
+  who?: 'you' | 'the app' | 'auto mode'
+  /** Who can be asked about the call; absent where nobody can. */
+  approver?: 'host' | 'person'
+  /** Absent while the call hasn't ended. */
+  outcome?: 'ran' | 'failed' | 'refused'
+}
+
+export type SessionEntry = {
+  id: number
+  at: number
+  kind: 'prompt' | 'agent' | 'advisor' | 'edit' | 'error' | 'refused' | 'question' | 'compact' | 'turn'
+  text: string
+  by: string
+  /** How many times in a row. */
+  times: number
+}
+
+/** The advisor's consults, and the advisor agents at work now, by id with their start. */
+export type SessionConsults = {
+  count: number
+  ms: number
+  /** Consults whose end wasn't told, so not in `ms`. */
+  untimed: number
+  lastAt?: number
+  lastMs?: number
+  running: Record<string, number>
+}
+
+export type SessionRecord = {
+  /** Of the main conversation's last request; absent before the first. */
+  model?: string
+  effort?: string
+  /** The permission mode, as the last prompt or call told it. */
+  mode?: string
+  /** What the session waits on the person for, while it does. */
+  waitingFor?: string
+  turns: number
+  turn?: SessionTurn
+  last?: SessionTurn
+  checks: SessionCheck[]
+  /** `allowed` at once. Of those `asked` about: let through by the person, and by auto mode, where that is known. */
+  counts: { allowed: number; asked: number; refused: number; byYou: number; byMode: number }
+  log: SessionEntry[]
+  lastEntry: number
+  consults: SessionConsults
+  /** Calls running now: their ids, each with its agent's id, '' for Claude's own. */
+  calls: Record<string, string>
+  /** Agents at work now. */
+  agents: string[]
+}
+
+/** A question Claude left with the person. Nobody can tell whether it was answered: `isOlder` says they have written since. */
+export type SessionQuestion = { id: string; at: number; text: string; from: 'answer' | 'dialog'; isOlder: boolean }
+
+export type SessionMeasure = {
+  at: number
+  percent?: number
+  window: number
+  limits: { kind: string; percentUsed: number; resetsAt?: string }[]
+  usd?: number
+  isRough?: boolean
+}
+
+/** What the person unfolded in the tab, and what the last press said. */
+export type SessionView = { showsAllChecks: boolean; showsAllLog: boolean; note: string }
+
 // ── keys ──────────────────────────────────────────────────────────────────────
 
 declare module 'claude-code' {
@@ -1058,6 +1166,12 @@ declare module 'claude-code' {
       cacheShowsAll: boolean
       cacheTick: number
       cacheBandTick: number
+
+      // session: `session…`
+      sessionRecord: Shaped<SessionRecord>
+      sessionMeasure: Shaped<SessionMeasure | null>
+      sessionQuestions: Shaped<SessionQuestion[]>
+      sessionView: Shaped<SessionView>
     }
   }
 }
