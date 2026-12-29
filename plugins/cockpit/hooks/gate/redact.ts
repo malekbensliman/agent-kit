@@ -1260,6 +1260,26 @@ function fixedForms(text: string, out: Span[]) {
   }
 }
 
+// ~/.pgpass: `host:port:database:user:VALUE`, a line of its own. A port has four digits or five and a database's name
+// is no number, so `src/a.ts:12:5:error:…` is a place in a file. A colon inside a field has a backslash. A line that is
+// commented out holds its password still.
+const PGPASS_FIELD = String.raw`(?:[^\s:\\]|\\[\\:]){1,255}`
+const PGPASS = new RegExp(String.raw`^(?:[ \t]*\d+(?:→|\t)|[+-]|[^\s:]{0,200}pgpass[^\s:]{0,20}:(?:\d{1,7}:)?)?[ \t]{0,40}(?:#[ \t]{0,40})?(${PGPASS_FIELD}):(?:\d{4,5}|\*):(?!\d+:)${PGPASS_FIELD}:${PGPASS_FIELD}:(\S{4,})[ \t\r]*$`, 'gm')
+// The groups of an IPv6 address, which go on where the password would stand: `[IPv6:2001:1234:db8:85a3:0:0:8a2e:370]`.
+const HEX_GROUPS = /:(?:[0-9a-f]{1,4}:){3}[0-9a-f]{0,4}:/i
+
+function pgpassLines(text: string, out: Span[]) {
+  for (const m of text.matchAll(PGPASS)) {
+    const value = m[2]!
+    // A file before a line's number: `notes.md:1204:see:also:…`.
+    if (CODE_FILE.test(m[1]!) || DATA_FILE.test(m[1]!)) continue
+    if (HEX_GROUPS.test(m[0].slice(0, 400))) continue
+    if (value.length <= 4096 && (!isSecretValue(value) || /^[A-Z_]{1,24}$/.test(value))) continue
+    const start = m.index + m[0].lastIndexOf(value)
+    out.push({ start, end: start + value.length, text: masked('password'), hit: { kind: 'password in a pgpass file' }, rank: 3 })
+  }
+}
+
 // A default written into the shell or a compose file: `${DB_PASSWORD:-…}`, `:=`, `-`. It is judged like
 // any value: `changeme` and `postgres` stay, and a real password kept as the fallback goes.
 const DEFAULT = /\$\{([A-Za-z_][A-Za-z0-9_]{0,80}):?[-=]/g
@@ -1299,6 +1319,7 @@ function givenAway(text: string): Span[] {
   defaults(text, all)
   namedElsewhere(text, all)
   fixedForms(text, all)
+  pgpassLines(text, all)
   flags(text, all)
   commandPasswords(text, all)
   return all
@@ -1576,6 +1597,7 @@ const plural = (kind: string, n: number) => {
   if (kind === 'password in a URL') return `${n} passwords in URLs`
   if (kind === 'password in a command') return `${n} passwords in commands`
   if (kind === 'password in a netrc file') return `${n} passwords in netrc files`
+  if (kind === 'password in a pgpass file') return `${n} passwords in pgpass files`
   if (kind === 'password in SQL') return `${n} passwords in SQL`
   return `${n} ${kind}s`
 }
