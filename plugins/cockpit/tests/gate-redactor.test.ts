@@ -1347,3 +1347,44 @@ for (const unit of ['a/', 'a/a:', 'password: it was a ', 'password: `a b` ', '`p
     expect(isEven, said).toBe(true)
   })
 }
+
+test('a password behind sshpass -p and redis-cli -a is hidden, alone', () => {
+  goes([
+    [`sshpass -p ${S} ssh me@host`, `sshpass -p ${P} ssh me@host`],
+    [`sshpass -v -p${S} ssh -p 2222 me@host`, `sshpass -v -p${P} ssh -p 2222 me@host`],
+    [`sshpass -P 'Pass:' -p 'two words 9' scp a b`, `sshpass -P 'Pass:' -p '${P}' scp a b`],
+    ['sshpass -p hunter ssh me@host', `sshpass -p ${P} ssh me@host`],
+    [`{"command": "sshpass -p \\"${S}\\" ssh h"}`, `{"command": "sshpass -p \\"${P}\\" ssh h"}`],
+    [`["sshpass", "-p", "${S}", "ssh", "h"]`, `["sshpass", "-p", "${P}", "ssh", "h"]`],
+    [`redis-cli -h db.acme.com -p 6380 -a ${S} ping`, `redis-cli -h db.acme.com -p 6380 -a ${P} ping`],
+    [`(valkey-cli -a "${S}" info; redis-cli -a ${S}; date)`, `(valkey-cli -a "${P}" info; redis-cli -a ${P}; date)`],
+    [`test: ['CMD','redis-cli','-a','${S}','ping']`, `test: ['CMD','redis-cli','-a','${P}','ping']`],
+    [`redis-cli -a ${S.repeat(400)} ping`, `redis-cli -a ${P} ping`],
+  ])
+  stays([
+    // ssh's own -p is a port, and grep's and ls's -a are no password.
+    'sshpass -e ssh -p 2222 me@host',
+    'sshpass -f pw.txt ssh -p 2222 me@host',
+    'redis-cli ping | grep -a foobar9',
+    'redis-cli ping; ls -a /tmp/foo9',
+    // A value kept elsewhere, a manual's word, and code.
+    'sshpass -p "$PW" ssh h',
+    'sshpass -p $(cat f) ssh h',
+    'redis-cli -a "${REDIS_PASSWORD}" ping',
+    'sshpass -p VALUE ssh h',
+    'sshpass -p <password> ssh h',
+    '"sshpass -p " + password + " ssh"',
+    '["sshpass", "-p", password, "ssh"]',
+    // What is written about the option.
+    'sshpass -p shows the password to anyone who lists processes',
+    'use `sshpass -p`/`-e`',
+    "Warning: Using a password with '-a' or '-u' option on the command line interface may not be safe.",
+  ])
+})
+
+for (const unit of ['sshpass -p', 'sshpass -p "a ', 'sshpass -v -P a ', 'redis-cli -a "a ', 'redis-cli ', 'redis-cli -a a;']) {
+  test(`a password behind an option, read in even time: ${JSON.stringify(unit)}`, { timeoutMs: 60_000 }, () => {
+    const { isEven, said } = growsEvenly(repeated(unit), 32_000)
+    expect(isEven, said).toBe(true)
+  })
+}

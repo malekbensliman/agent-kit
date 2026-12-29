@@ -1087,6 +1087,47 @@ function commandPasswords(text: string, out: Span[]) {
   }
 }
 
+// `sshpass -p VALUE ssh …` and `redis-cli -h … -a VALUE`: an option that is a password behind these programs alone.
+// sshpass's own options end where the command it runs begins, so ssh's `-p 2222` is no password (`sshpass -e ssh -p 2222`).
+// A list of arguments, as code and compose files write one, has a quote and a comma between: `["redis-cli", "-a", "…"]`.
+const ARG = String.raw`(?:[ \t]+|["'],[ \t]*["'])`
+const OPTION_PASSWORD = new RegExp(
+  String.raw`\bsshpass(?:${ARG}-(?:v{1,3}|P[ \t]*["']?[^\s"']{1,80}["']?)){0,3}${ARG}-p(?:(["'],[ \t]*)|[ \t]+)?|\b(?:redis|valkey)-cli\b[^\n|;&]{0,200}?${ARG}-a(?:(["'],[ \t]*)|[ \t]+)`,
+  'g',
+)
+
+function optionPasswords(text: string, out: Span[]) {
+  if (!text.includes('sshpass') && !text.includes('-cli')) return
+  const quoteAt = quoteReader(text)
+  const lineEndFrom = finder(text, '\n')
+  for (const m of text.matchAll(OPTION_PASSWORD)) {
+    const at = m.index + m[0].length
+    const nl = lineEndFrom(at)
+    const lineEnd = nl < 0 ? text.length : nl
+    const quoted = quoteAt(at)
+    let start = at
+    let end = at
+    // What stands between two strings of code is no value: `"sshpass -p " + password + " ssh"`.
+    if (quoted && quoted.close < lineEnd) {
+      if (isBetween(text, quoted.start, quoted.end)) continue
+      ;({ start, end } = quoted)
+    } else {
+      // In a list a value with no quotes is a name in code, and a value the shell fills in is no literal.
+      if (m[1] || m[2] || /^(?:[-`]|\$[({])/.test(text.slice(at, at + 2))) continue
+      while (end < lineEnd && !/\s/.test(text[end]!)) end++
+      if (end - at <= 4096) end = at + withoutClosers(text.slice(at, end)).length
+      while (end > at && ';|&'.includes(text[end - 1]!)) end--
+    }
+    if (end - start <= 4096) {
+      const value = text.slice(start, end)
+      // A manual's word in capitals (`-p VALUE`), and a sentence about the option: `sshpass -p shows the password to …`.
+      if (!isSecretValue(value) || /^[A-Z_]{1,24}$/.test(value)) continue
+      if (!quoted && !looksMade(value) && opensAsProse(text.slice(at, Math.min(lineEnd, at + 200)))) continue
+    }
+    out.push({ start, end, text: masked('password'), hit: { kind: 'password in a command' }, rank: 4 })
+  }
+}
+
 // Kubernetes and Cloud Run write a variable as two lines: `- name: SESSION_SECRET`, then `value: …`.
 // The name's line is found by a short pattern, and the value is read by hand from `value:` at the start of the
 // line beside it, to its closing quote or the line's end. A pattern that held the value and the end of the
@@ -1301,6 +1342,7 @@ function givenAway(text: string): Span[] {
   fixedForms(text, all)
   flags(text, all)
   commandPasswords(text, all)
+  optionPasswords(text, all)
   return all
 }
 
