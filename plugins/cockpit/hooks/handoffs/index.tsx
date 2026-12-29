@@ -43,7 +43,7 @@ export function registerHandoffs(on: On, options: PluginOptions) {
   on('session.start', {}, async ($, e, next) => {
     const tab = { name: 'cockpit-handoffs', description: 'Handoffs: work left for another session, as notes', immediate: true } as const
     const note = { name: 'cockpit-handoff', description: 'Handoff: Claude writes a note for another session to go on from', argumentHint: '[what to hand off, or facts]' }
-    // The short names are aliases, so a plugin with a /handoff of its own (the devbar has one) keeps it.
+    // The short names are aliases, so a plugin with a /handoff of its own keeps it.
     await $.command
       .register({ ...tab, aliases: ['handoffs'] })
       .catch(() => $.command.register(tab))

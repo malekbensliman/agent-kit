@@ -24,9 +24,7 @@ claude plugin install cockpit@agent-kit
 
 Then start Claude Code, and type `/cockpit`.
 
-The repository is private, so git must be able to read it. If the first line fails, run
-`gh auth login`, then `gh auth setup-git`, and try again. The cockpit is built against Claude Code
-2.1.358.
+The cockpit is built against Claude Code 2.1.358.
 
 ## cockpit
 
@@ -81,3 +79,7 @@ no known shape or name, gets past them. The other hooks only watch, to draw the 
 
 Each plugin has all it needs in its own folder in `plugins/`.
 [AGENTS.md](AGENTS.md) has the rules, and `bash check.sh` runs every check.
+
+## License
+
+[MIT](LICENSE).

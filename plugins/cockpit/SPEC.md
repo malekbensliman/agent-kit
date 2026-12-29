@@ -2,7 +2,7 @@
 
 The cockpit is one Claude Code mod that shows what a session is really doing:
 where its commands go, how far its work has got, what its agents are up to,
-and what is live in its project. It replaces the devbar. It was designed on
+and what is live in its project. It was designed on
 2026-12-24 from a one-by-one review of seven community mods. It borrows their
 ideas, not their code, and keeps their polish.
 
@@ -286,7 +286,7 @@ Each stage says what it is for, then what building it decided.
     *Decided:* a note in `.agents/handoffs/` of any of the project's checkouts
     is open until it is deleted, which the change that finishes its work does.
     Nothing else says that it is done, so the tab doesn't either. The notes that
-    `/cockpit-handoff facts` (carried over from the devbar) writes to
+    `/cockpit-handoff facts` writes to
     `~/.claude/handoffs/`, for when Claude can't be asked, are folded away after
     a week. Claude is told what a handoff is only where the person's own words
     ask for one, so it costs no other prompt anything.

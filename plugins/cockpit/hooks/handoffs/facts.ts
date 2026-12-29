@@ -1,4 +1,4 @@
-// /cockpit-handoff facts (carried over from the devbar): a note to resume from,
+// /cockpit-handoff facts: a note to resume from,
 // written to ~/.claude/handoffs/ without Claude, for when it can't be asked. What
 // goes in it comes from git, gh and this session's own record of its last test
 // run; model.ts builds the note, and fences everything the repository wrote.

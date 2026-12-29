@@ -1,6 +1,7 @@
 {
   "name": "cockpit",
   "description": "Shows what a Claude Code session is really doing, in a band above the prompt and a sidebar beside the chat: progress, subagents, the targets its commands start with, files and services",
+  "license": "MIT",
   "author": {
     "name": "malekbensliman"
   },

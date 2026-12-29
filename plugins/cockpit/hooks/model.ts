@@ -677,7 +677,7 @@ export function strips(agents: readonly AgentLike[], tools: Readonly<Record<stri
     }))
 }
 
-// ── handoff (carried over from the devbar) ───────────────────────────────────
+// ── handoff ───────────────────────────────────────────────────────────────────
 // The note is read by Claude at a later session's start, so nothing from the
 // repository or GitHub goes in as it is: each line is cleaned, its credential
 // shapes covered, and fenced as data in a fence longer than any it holds.
