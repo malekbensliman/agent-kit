@@ -87,8 +87,8 @@ test('beside another command’s output, only a word that looks made and stands 
 
 test('a filter only tells about a secret when the whole of it does', () => {
   const secret = 'gcloud secrets versions access latest --secret=x | '
-  for (const filter of ["jq '{pw, type}'", "jq -r '.pw, length'", "jq -r 'to_entries[] | .value.key'", "awk '{print $0, length}'"]) expect(after(secret + filter, V), filter).toBe(NOTE)
-  for (const filter of ["jq 'keys'", "jq -r '.db | keys[]'", "jq -r 'keys | join(\",\")'", "jq 'to_entries | .[] | .key'", "jq '.pw | type'", "awk '{ print length($0) }'"]) expect(after(secret + filter, 'user\nhost'), filter).toBe('user\nhost')
+  for (const filter of ["jq '{pw, type}'", "jq -r '.pw, length'", "jq -r 'to_entries[] | .value.key'", "awk '{print $0, length}'", 'awk length', "jq -r --arg type type '.pw'", 'jq -r -f keys']) expect(after(secret + filter, V), filter).toBe(NOTE)
+  for (const filter of ["jq 'keys'", "jq -rc 'keys'", "jq -r '.db | keys[]'", "jq -r 'keys | join(\",\")'", "jq 'to_entries | .[] | .key'", "jq '.pw | type'", "awk '{ print length($0) }'"]) expect(after(secret + filter, 'user\nhost'), filter).toBe('user\nhost')
 })
 
 test('of a program that reads a secret and isn’t known, only a made word is hidden', () => {

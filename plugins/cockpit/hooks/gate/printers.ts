@@ -58,14 +58,20 @@ const TELLS_ABOUT = new Set('wc shasum sha1sum sha256sum sha512sum md5 md5sum ck
 const QUIET = new Set('mkdir touch rm cp mv chmod test [ true false : sleep wait trap set unset read exit return'.split(' '))
 const ECHOES = new Set(['echo', 'printf', 'write-output', 'write-host'])
 
-// The filters that only tell about a value, each whole: `keys[]`, `.pw | length`, `to_entries[].key`, `{print length($0)}`. Any other can print the value too.
+// The filters that only tell about a value, each whole: `keys[]`, `.pw | length`, `to_entries[].key`. Any other can print the value too, as `awk length` does.
 const FIELD = String.raw`(?:\.[\w.[\]]*\s*\|\s*)?`
-const TELLS_ONLY = new RegExp(String.raw`^\s*(?:${FIELD}(?:keys(?:\[\]|\s*\|\s*(?:\.\[\]|join\("[^"]*"\)))?|length|type|has\("[^"]*"\)|map_values\(type\))|${FIELD}to_entries\s*(?:\[\]|\|\s*\.\[\])\s*(?:\|\s*)?\.key|\{\s*print\s+length(?:\(\$\d+\))?\s*\})\s*$`)
+const TELLS_ONLY: Record<string, RegExp> = {
+  jq: new RegExp(String.raw`^\s*${FIELD}(?:keys(?:\[\]|\s*\|\s*(?:\.\[\]|join\("[^"]*"\)))?|length|type|has\("[^"]*"\)|map_values\(type\)|to_entries\s*(?:\[\]|\|\s*\.\[\])\s*(?:\|\s*)?\.key)\s*$`),
+  awk: /^\s*\{\s*print\s+length(?:\(\$\d+\))?\s*\}\s*$/,
+}
+// Beside the filter only how it prints may stand: `--arg type x` takes words of its own, and `-f keys` is a file.
+const PLAIN_FLAG = /^(?:-[rcjMSC]+|--(?:raw|compact|join)-output)$/
 
 /** What comes out of a pipe a secret goes into. Of a program it doesn't know, the reader can't say: `docker login --password-stdin`, `python3 -c …`. */
 function handedOn({ program, args }: Call): Says {
   if (TELLS_ABOUT.has(program) || (program === 'grep' && args.some(a => /^-[a-zA-Z]*[cql]/.test(a)))) return 'other'
-  if ((program === 'jq' || program === 'awk') && args.some(a => TELLS_ONLY.test(a))) return 'maybe'
+  const filters = args.filter(a => !PLAIN_FLAG.test(a))
+  if (filters.length === 1 && TELLS_ONLY[program]?.test(filters[0]!)) return 'maybe'
   return HANDS_ON.has(program) ? 'secret' : 'maybe'
 }
 
