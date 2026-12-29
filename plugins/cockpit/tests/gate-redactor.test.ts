@@ -1562,7 +1562,15 @@ test('a row is no header because a line is drawn below it, or because it says va
     [`Name   Password\nweb    ${W}\n-----  ---------`, `Name   Password\nweb    ${V}\n-----  ---------`],
     [`Name   Password\n-----  ---------\nweb    sunshine\n-----  ---------\napi    ${W}`, `Name   Password\n-----  ---------\nweb    sunshine\n-----  ---------\napi    ${V}`],
     [`Name   Password\nweb    value\napi    ${W}`, `Name   Password\nweb    value\napi    ${V}`],
-    // Words with a wide gap above the table are no header of it.
+    [`Name       Password\n---------  ---------\npassword   sunshine\n---------  ---------\napi        ${W}`, `Name       Password\n---------  ---------\npassword   sunshine\n---------  ---------\napi        ${V}`],
+    // Nor because a kind in it is called `secret`, where a line stands below every row.
+    [`Name         Type    Value\n-----------  ------  -----\nweb          secret  sunshine\n-----------  ------  -----\nDB_PASSWORD  secret  ${W}`, `Name         Type    Value\n-----------  ------  -----\nweb          secret  sunshine\n-----------  ------  -----\nDB_PASSWORD  secret  ${V}`],
+    // The next table's header right below the last row of one is a header, line or no line.
+    [`Name   Host\n-----  ------\nweb    a.co\nName   Password\n-----  ---------\nweb    ${W}`, `Name   Host\n-----  ------\nweb    a.co\nName   Password\n-----  ---------\nweb    ${V}`],
+    [`Name   Password\n-----  ---------\nweb    sunshine\nSecret        Value\nDB_PASSWORD   ${W}`, `Name   Password\n-----  ---------\nweb    sunshine\nSecret        Value\nDB_PASSWORD   ${V}`],
+    // Words with a wide gap above the table are no header of it, whatever the names' column is called.
+    [`Project   web\nSecret        Value\nDB_PASSWORD   ${W}`, `Project   web\nSecret        Value\nDB_PASSWORD   ${V}`],
+    [`Project   web\nWhat          Value\nDB_PASSWORD   ${W}`, `Project   web\nWhat          Value\nDB_PASSWORD   ${V}`],
     [`Welcome   back\n id   password\n---  ---------\n 1    ${W}`, `Welcome   back\n id   password\n---  ---------\n 1    ${V}`],
   ])
 })
@@ -1615,6 +1623,12 @@ for (const unit of ['password  ', 'password | ', '| password ', '|', 'password\t
     expect(isEven, said).toBe(true)
   })
 }
+
+test('thousands of rows below a very wide header are read in even time', { timeoutMs: 60_000 }, () => {
+  const textOf = (length: number) => `${'a\t'.repeat(length / 4)}password\n${'a\tvalue\n'.repeat(length / 16)}`
+  const { isEven, said } = growsEvenly(textOf, 16_000)
+  expect(isEven, said).toBe(true)
+})
 
 test("a table with a quarter megabyte in one row is read well inside a hook's ten seconds", { timeoutMs: 60_000 }, () => {
   // As many cells as titles, and one more: each cell then looks for the title above it.

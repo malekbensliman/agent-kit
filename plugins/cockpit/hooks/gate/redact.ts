@@ -1472,7 +1472,7 @@ const BAR = /(?<!\\)[|│┃║]/g
 const BAR_BETWEEN = /(?<=[ \t])[|│┃║](?=[ \t]|$)/g
 const GAP = /[ \t]{2,}|\t/g
 const VALUE_TITLE = /^(?:secret[ _-]?)?values?$/i
-const NAME_TITLE = /^(?:(?:secret|variable|env)[ _-]?)?(?:name|key|variable)$/i
+const NAME_TITLE = /^(?:(?:secret|env(?:ironment)?|config)[ _-]?)?(?:name|key|variable|secret|setting|parameter|property|field|option|config|env)$/i
 const PASSWORD_TITLE = /passw|pwd|[_-]pass$/i
 // A column that tells secrets apart and doesn't show them, as `fly secrets list` prints one.
 const DIGEST_TITLE = /digest|hash|\bsha|commit|checksum|fingerprint|version|revision|\bid$/i
@@ -1486,7 +1486,7 @@ const isSecretTitle = (title: string) => isSecretName(title) && (!title.includes
 const NO_CELL_SECRET = /^(?:.*(?:\*{3}|•{3}|\.{3}|…).*|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:sha|md|[HREP]S|AES|aes|utf|UTF|SHA|MD)-?\d+|\d{4}-\d\d-\d\d.*|#[0-9A-Fa-f]{3,8})$/
 
 type Cell = { start: number; text: string }
-type Head = { cells: Cell[]; lineStart: number; isBarred: boolean; isTitled: boolean; isNumbered: boolean; isRuled: boolean }
+type Head = { cells: Cell[]; lineStart: number; isBarred: boolean; isTitled: boolean; isNumbered: boolean; isRuled: boolean; hasSecrets: boolean }
 
 /** The cells of a line, empty ones too, without what a border leaves outside it at both ends. */
 function cellsOf(text: string, from: number, to: number): { cells: Cell[]; isBarred: boolean } {
@@ -1573,9 +1573,13 @@ function tables(text: string, out: Span[]) {
       continue
     }
     const isTitled = own.every(c => !c.text || (TITLE.test(c.text) && !c.text.split(' ').some(isMadeWord)))
-    const asHead: Head = { cells: own, lineStart, isBarred, isTitled, isNumbered: number !== null, isRuled: false }
+    // Whether it has a column of secrets is asked once, and not again for every row below a wide one.
+    const asHead = (): Head => ({
+      cells: own, lineStart, isBarred, isTitled, isNumbered: number !== null, isRuled: false,
+      hasSecrets: isTitled && own.some(c => VALUE_TITLE.test(c.text) || isSecretTitle(c.text)),
+    })
     if (!head || head.isBarred !== isBarred) {
-      head = asHead
+      head = asHead()
       hidden = -1
       if (isTitled) continue
     }
@@ -1620,10 +1624,12 @@ function tables(text: string, out: Span[]) {
       if (!isHidden && !isValue && !isPassword && CELL_NAME.test(word) && !CODE_FILE.test(word) && isSecretName(word)) name = word
     }
     // Words with wide gaps can stand right above a table that has no border. A row is its header all the same when
-    // it says so, or when a line is drawn below it; but not a row that held a secret, nor one under a header that
-    // has its line already: a table can close with one, or draw one below every row.
-    const saysSo = own.some(c => VALUE_TITLE.test(c.text)) && own.some(c => NAME_TITLE.test(c.text))
-    if (hidden < 0 && isTitled && !isBarred && !above.isRuled && (saysSo || isRuleBelow(next))) head = asHead
+    // it says so, or when a line is drawn below it; but not a row that held a secret. A table can close with a line,
+    // or draw one below every row: a header that has its line and a column of secrets is kept.
+    if (hidden >= 0 || !isTitled || isBarred) continue
+    const hasValues = own.some(c => VALUE_TITLE.test(c.text))
+    const saysSo = hasValues && (!above.hasSecrets || own.some(c => NAME_TITLE.test(c.text)))
+    if (saysSo || (!(above.isRuled && above.hasSecrets) && isRuleBelow(next))) head = asHead()
   }
 }
 
