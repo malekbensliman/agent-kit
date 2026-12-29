@@ -28,6 +28,14 @@ test('a command that prints one secret and nothing else has its whole output hid
     'T=$(op read op://v/i/f); echo "$T"',
     'echo $(printenv API_KEY)',
     'op read op://v/i/f | tr -d "\\n" | cat',
+    'op read op://v/i/f | grep . | sort',
+    'op read op://v/i/f | xargs echo',
+    'echo `op read op://v/i/f`',
+    'A=$(op read op://v/i/f); D=$(date); echo "$A"',
+    'echo "${API_KEY%x}"',
+    'echo "${API_KEY:0:40}"',
+    'op item get login --fields label=password,label=username --reveal',
+    'gcloud secrets versions access latest --secret=x | jq -r .type',
     'gcloud secrets versions access latest --secret=db-pass',
     'gcloud secrets versions access latest --secret=x | jq -r .password',
     'npx firebase functions:secrets:access STRIPE_KEY',
@@ -69,6 +77,26 @@ test('beside another command’s output, only a word that looks made and stands 
   expect(after('ls; echo "key: $API_KEY"', `a.ts\nkey: ${V}`)).toBe(`a.ts\nkey: ${NOTE}`)
 })
 
+test('of a program that reads a secret and isn’t known, only a made word is hidden', () => {
+  expect(after('op read op://v/i/f | docker login --password-stdin', 'Login Succeeded')).toBe('Login Succeeded')
+  expect(after('op read op://v/i/f | python3 -c "import sys; print(sys.stdin.read())"', MADE)).toBe(NOTE)
+})
+
+test('what stands between two variables leads to a secret only where nothing else prints', () => {
+  expect(after('D=$(date); echo "at $D key $API_KEY"', `at noon key ${V}`)).toBe(`at noon key ${NOTE}`)
+  expect(after('echo "$NAME is $API_KEY"; git status', 'Your branch is up to date')).toBe('Your branch is up to date')
+})
+
+test('PowerShell’s variables are read too', () => {
+  for (const command of ['Write-Output $env:API_KEY', '$env:API_KEY', 'echo "${env:API_KEY}"']) expect(redactText(V, secretsPrinted(command, true)).text, command).toBe(NOTE)
+  expect(secretsPrinted('$env:HOME; echo key', true)).toBeUndefined()
+})
+
+test('a command too long to read hides what looks made', () => {
+  const command = `${'A=1; '.repeat(20_000)}printenv API_KEY`
+  expect(after(command, `all done\n${MADE}`)).toBe(`all done\n${NOTE}`)
+})
+
 test('a command that doesn’t print the secret itself hides nothing', () => {
   const stays: [string, string][] = [
     ['op read op://v/i/username', 'malek-admin-1'],
@@ -79,6 +107,9 @@ test('a command that doesn’t print the secret itself hides nothing', () => {
     ['op read op://v/i/f | pbcopy; git rev-parse HEAD', HASH],
     ['curl -s -H "X: $(op read op://v/i/f)" https://a.b/c', HASH],
     ['T=$(op read op://v/i/f); git rev-parse HEAD', HASH],
+    ['T=$(op read op://v/i/f); H=$(git rev-parse HEAD); echo "$H"', HASH],
+    ['op item get login --fields label=username,label=email --reveal', 'malek-admin-1'],
+    ["echo '$(op read op://v/i/f)'", '$(op read op://v/i/f)'],
     ['gcloud secrets versions access latest --secret=x | jq keys', '[\n  "user",\n  "host"\n]'],
     ['gcloud secrets list', 'NAME     CREATED\ndb-pass  2026-01-01'],
     ['kubectl get secrets', 'NAME  TYPE\ndb    Opaque'],
@@ -118,8 +149,9 @@ test('long commands and long output are read in even time', () => {
   const best = (work: () => unknown) => Math.min(...[1, 2, 3].map(() => ((from: number) => (work(), performance.now() - from))(performance.now())))
   const told = secretsPrinted('echo "key: $API_KEY"; echo "not set"')
   for (const make of [
-    (n: number) => () => secretsPrinted('echo "key: $API_KEY"; '.repeat(n)),
-    (n: number) => () => secretsPrinted(`echo "${'${API_KEY:-'.repeat(n)}"`),
+    (n: number) => () => secretsPrinted('echo "key: $API_KEY"; '.repeat(n / 4)),
+    (n: number) => () => secretsPrinted('echo $(printenv API_KEY '.repeat(n / 4) + ')'.repeat(n / 4)),
+    (n: number) => () => secretsPrinted(`echo "${'${API_KEY:-'.repeat(n / 2)}"`),
     (n: number) => () => redactText('key: abc\nnot set\nfoo bar\n'.repeat(n), told),
     (n: number) => () => redactText('is '.repeat(n * 5), told),
   ])

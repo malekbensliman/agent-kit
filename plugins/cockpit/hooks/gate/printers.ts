@@ -8,7 +8,10 @@ import { printed, readCalls } from './calls'
 import type { Call } from './calls'
 import { isSecretName } from './redact'
 import type { Told } from './redact'
+import { substitutionsIn } from './shell'
 
+// Past this a command isn't read: thousands of variables take the shell reader seconds, before anything runs.
+const LONGEST = 64 * 1024
 // Looked for before the command is read: most commands hold none of these words.
 const MIGHT = /secret|token|pass|pwd|credential|key|\bop\b|\bvault\b|\bssm\b/i
 
@@ -23,7 +26,7 @@ function flag(args: readonly string[], ...names: string[]): string | undefined {
 
 const runs = (args: readonly string[], verbs: string) => ` ${args.filter(a => !a.startsWith('-')).join(' ')} `.includes(` ${verbs} `)
 // A field of a login that is no secret: `op://vault/item/username`.
-const isOpen = (field: string) => /(?:^|[/=])(?:user(?:name)?|e?-?mail|host(?:name)?|server|port|url|website|database|title|region)$/i.test(field)
+const isOpen = (fields: string) => fields.split(',').every(field => /(?:^|[/=])(?:user(?:name)?|e?-?mail|host(?:name)?|server|port|url|website|database|title|region)$/i.test(field))
 
 const asksHelp = (args: readonly string[]) => args.some(a => a === '--help' || a === '-h')
 
@@ -42,70 +45,101 @@ const PRINTS: Record<string, (args: readonly string[]) => boolean> = {
   doppler: args => runs(args, 'secrets get') && args.includes('--plain') && args.some(isSecretName),
 }
 
-// What hands on what it reads, whole, in part or written another way. `jq keys` and `awk '{print length}'` only tell about it.
-const HANDS_ON = new Set('cat tee tr head tail cut fold rev base64 xxd od hexdump sed awk jq'.split(' '))
-const handsOn = (call: Call) => HANDS_ON.has(call.program) && !call.args.some(a => /\b(?:keys|length|type|has)\b/.test(a))
+// Of a command that wasn't read: it may print one. What looks made is hidden, and the rest stays.
+const UNREAD: Told = { isAlone: false, known: [], leads: [] }
+
+/** What a program prints: a secret, perhaps one, something else, or nothing. */
+type Says = 'secret' | 'maybe' | 'other' | 'nothing'
+
+// What hands on what it reads, whole, in part or written another way; and what only tells about it, or takes it away.
+const HANDS_ON = new Set('cat tee tr head tail cut fold rev base64 xxd od hexdump sed awk jq grep sort uniq'.split(' '))
+const TELLS_ABOUT = new Set('wc shasum sha1sum sha256sum sha512sum md5 md5sum cksum pbcopy'.split(' '))
 // What prints nothing when it works.
 const QUIET = new Set('mkdir touch rm cp mv chmod test [ true false : sleep wait trap set unset read exit return'.split(' '))
-const isQuiet = (call: Call) => call.isToFile === true || QUIET.has(call.program) || /(?:^| )(?:source|\.)$/.test(call.prefix ?? '')
+const ECHOES = new Set(['echo', 'printf', 'write-output', 'write-host'])
 
-// `$API_KEY`, `${API_KEY}`, `${API_KEY:-none}`, and `$(…)`, as the reader leaves it. Never `${#API_KEY}` or `${API_KEY:+set}`, which only tell about it.
-const EXPANSION = /\$\{([A-Za-z_]\w*)(?::?-([^{}]*))?\}|\$([A-Za-z_]\w*)|\$\(…\)/g
+/** What comes out of a pipe a secret goes into. Of a program it doesn't know, the reader can't say: `docker login --password-stdin`, `python3 -c …`. */
+function handedOn({ program, args }: Call): Says {
+  if (TELLS_ABOUT.has(program) || (program === 'grep' && args.some(a => /^-[a-zA-Z]*[cql]/.test(a)))) return 'other'
+  // `jq keys`, `awk '{print length}'`; never `jq .type`, which is a field.
+  if ((program === 'jq' || program === 'awk') && args.some(a => /(?<![\w.$"'-])(?:keys|length|type|has|to_entries)\b/.test(a))) return 'maybe'
+  return HANDS_ON.has(program) ? 'secret' : 'maybe'
+}
+
+// `$API_KEY`, `${API_KEY}` and `${API_KEY:-none}`, PowerShell's `$env:API_KEY` too. `${#API_KEY}` only tells about it.
+const EXPANSION = /\$\{(?:env:)?([A-Za-z_]\w*)([^{}]*)\}|\$(?:env:)?([A-Za-z_]\w*)/gi
 
 /**
  * Reads what `echo` and `printf` print: a line that stands in the command is
- * known, and what stands before a secret on its line leads to it. Answers
- * whether a secret is among it, and whether anything the reader can't know is.
+ * known, and what stands before a secret on its line leads to it.
  */
-function echoed(call: Call, isHeldSecret: boolean, told: Told): { isSecret: boolean; isOther: boolean } {
-  let isSecret = false
-  let isOther = false
-  for (const line of printed(call.program, call.args).split('\n')) {
-    const found = [...line.matchAll(EXPANSION)].find(m => (m[1] ?? m[3]) === undefined ? isHeldSecret : isSecretName((m[1] ?? m[3])!))
+function echoed(call: Call, told: Told): Says[] {
+  return printed(call.program, call.args).split('\n').map(line => {
+    // `${API_KEY:+set}` prints another word in its place.
+    const found = [...line.matchAll(EXPANSION)].find(m => isSecretName((m[1] ?? m[3])!) && !/^:?\+/.test(m[2] ?? ''))
     if (!found) {
-      if (/[$`]/.test(line)) isOther = true
-      else told.known.push(line.trim())
-      continue
+      if (/[$`]/.test(line)) return 'other'
+      told.known.push(line.trim())
+      return 'nothing'
     }
-    isSecret = true
-    const lead = line.slice(0, found.index)
-    if (/[$`]/.test(lead)) isOther = true
+    const before = line.slice(0, found.index)
+    // After another expansion (`at $(…) key $API_KEY`) only what stands between the two is known.
+    const isStart = !/[$`]/.test(before)
+    const lead = isStart ? before : (/[^$`})\w][^$`})]*$/.exec(before)?.[0] ?? '')
     // A sign alone (`- `) leads to other lines too.
-    else if (/\w\w/.test(lead) && told.leads.length < 20) told.leads.push(lead)
+    if (/\w\w/.test(lead) && told.leads.length < 20) told.leads.push({ text: lead, isStart })
     // Where the variable isn't set, this is all that is printed.
-    told.known.push(lead.trim(), (lead + (found[2] ?? '')).trim())
+    told.known.push(before.trim(), (before + (/^:?[-=](.*)$/.exec(found[2] ?? '')?.[1] ?? '')).trim())
+    return 'secret'
+  })
+}
+
+// Stands for a `$(…)` that prints a secret: a name that says so, which the shell reader then follows like any other.
+const HELD = '$COCKPIT_HELD_SECRET'
+
+/** The command with `$(op read …)` and `` `op read …` `` written as a secret's variable, wherever they stand. */
+function withHeld(command: string, isPowerShell: boolean, told: Told, depth: number): string {
+  let text = command
+  for (const body of new Set(substitutionsIn(command).slice(0, 50))) {
+    const inner = secretsPrinted(body, isPowerShell, depth + 1)
+    if (!inner) continue
+    told.known.push(...inner.known)
+    text = text.replaceAll(`$(${body})`, HELD).replaceAll(`\`${body}\``, HELD)
   }
-  return { isSecret, isOther }
+  return text
 }
 
 /** What a command says about its output, if it prints a secret. */
-export function secretsPrinted(command: string, isPowerShell = false): Told | undefined {
-  if (!MIGHT.test(command)) return undefined
-  const { calls, isUnsure } = readCalls(command, isPowerShell)
-  const told: Told = { isAlone: !isUnsure, known: [], leads: [] }
+export function secretsPrinted(command: string, isPowerShell = false, depth = 0): Told | undefined {
+  if (depth > 4 || !MIGHT.test(command)) return undefined
+  if (command.length > LONGEST) return UNREAD
+  const told: Told = { isAlone: true, known: [], leads: [] }
+  const { calls, isUnsure } = readCalls(withHeld(command, isPowerShell, told, depth), isPowerShell)
+  if (isUnsure) told.isAlone = false
   let hasSecret = false
-  // What the next program of a pipe reads is a secret; and what the `$(…)`s so far hold.
-  let isCarried = false
-  let isHeld = false
-  let isOtherHeld = false
+  // What the next program of a pipe reads.
+  let carried: Says = 'nothing'
   for (const [k, call] of calls.entries()) {
-    const isEcho = call.program === 'echo' || call.program === 'printf'
-    let isSecret: boolean = call.hasPipedInput && isCarried ? handsOn(call) : !asksHelp(call.args) && PRINTS[call.program]?.(call.args) === true
-    let isOther: boolean = !isSecret && !isQuiet(call)
-    if (isEcho) ({ isSecret, isOther } = echoed(call, isHeld && !isOtherHeld, told))
+    const isFed = call.hasPipedInput === true && (carried === 'secret' || carried === 'maybe')
+    let says: Says[]
+    if (isFed && (call.hasHiddenArgs || !ECHOES.has(call.program))) {
+      // `xargs echo` prints the words it is handed.
+      const out = call.hasHiddenArgs && ECHOES.has(call.program) ? 'secret' : handedOn(call)
+      says = [out === 'secret' ? carried : out]
+    } else if (ECHOES.has(call.program)) says = echoed(call, told)
+    else if (!asksHelp(call.args) && PRINTS[call.program]?.(call.args)) says = ['secret']
+    else if (isPowerShell && /^\$env:\w+$/i.test(call.line)) says = [isSecretName(call.line.slice(5)) ? 'secret' : 'other']
+    else says = [call.isToFile || QUIET.has(call.program) || /(?:^| )(?:source|\.)$/.test(call.prefix ?? '') ? 'nothing' : 'other']
     // `printenv API_KEY HOME` prints both.
-    if (call.program === 'printenv' && isSecret) isOther = !call.args.every(a => a.startsWith('-') || isSecretName(a))
+    if (call.program === 'printenv' && !call.args.every(a => a.startsWith('-') || isSecretName(a))) says.push('other')
+
     const next = calls[k + 1]
     const isFeeding = next?.hasPipedInput === true && next.isSubstituted === call.isSubstituted
-    isCarried = isFeeding && isSecret
-    if (isFeeding || call.isToFile) continue
-    if (call.isSubstituted) {
-      isHeld ||= isSecret
-      isOtherHeld ||= !isSecret
-      continue
-    }
-    hasSecret ||= isSecret
-    if (isOther) told.isAlone = false
+    carried = !isFeeding ? 'nothing' : says.includes('secret') ? 'secret' : says.includes('maybe') ? 'maybe' : 'nothing'
+    // What a `$(…)` prints is a word of another command, and no output.
+    if (isFeeding || call.isToFile || call.isSubstituted) continue
+    hasSecret ||= says.includes('secret') || says.includes('maybe')
+    if (says.includes('other') || says.includes('maybe')) told.isAlone = false
   }
   return hasSecret ? told : undefined
 }
@@ -123,8 +157,7 @@ export function noteCommand(e: { tool?: unknown; tool_use_id?: unknown; command?
   try {
     told = secretsPrinted(e.command, e.tool === 'PowerShell')
   } catch {
-    // It may print one: what looks made is hidden, and the rest stays.
-    told = { isAlone: false, known: [], leads: [] }
+    told = UNREAD
   }
   if (!told) return
   underWay.set(e.tool_use_id, told)

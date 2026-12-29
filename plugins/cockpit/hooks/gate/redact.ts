@@ -1714,8 +1714,8 @@ export type Told = {
   isAlone: boolean
   /** Those lines: `not set` of `|| echo "not set"`. */
   known: string[]
-  /** What it prints before a secret on the same line: `key: ` of `echo "key: $API_KEY"`. */
-  leads: string[]
+  /** What it prints before a secret on the same line, and whether the line starts with it: `key: ` of `echo "key: $API_KEY"`. */
+  leads: { text: string; isStart: boolean }[]
 }
 
 // What a program, the shell or Claude Code says instead of a secret or after it, in a line of several words.
@@ -1742,11 +1742,17 @@ function byCommand(text: string, told: Told, isError: boolean, out: Span[]) {
     const line = text.slice(at, end)
     const bare = line.trim()
     const isWord = bare !== '' && !/\s/.test(bare)
-    const lead = told.leads.find(l => line.startsWith(l))
+    let from = -1
+    for (const { text: lead, isStart } of told.leads) {
+      // In the middle of a line it could be anybody's: ` is ` of `echo "$NAME is $API_KEY"`.
+      const found = isStart ? (line.startsWith(lead) ? 0 : -1) : told.isAlone ? line.indexOf(lead) : -1
+      if (found >= 0) from = Math.max(from, found + lead.length)
+    }
     if (known.has(bare) || (!isWord && NOTICE.test(bare))) close(at)
-    else if (lead !== undefined) {
+    else if (from >= 0) {
       close(at)
-      hide(at + lead.length, end)
+      // `echo "key: $(printenv API_KEY || echo "not set")"`
+      if (!known.has(line.slice(from).trim())) hide(at + from, end)
     } else if (told.isAlone && (isWord || !isError)) {
       if (block < 0) block = at
     } else if (bare) {
