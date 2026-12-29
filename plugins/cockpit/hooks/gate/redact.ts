@@ -459,6 +459,104 @@ function authHeaders(text: string, out: Span[]) {
   }
 }
 
+// `Cookie: a=…; b=…` and `Set-Cookie: a=…; Path=/`, as curl, a log and a JSON or JavaScript list of headers print
+// them, and as a name and a value: `{"name": "Cookie", "value": "a=…"}`. Each cookie is judged by itself: one that
+// signs somebody in goes, and `theme=dark` and Google's `_ga` stay.
+const COOKIE_HEADER =
+  /\b(?:set-)?cookie(?:\\{0,8}["']?[ \t]*:[ \t]*(?:\[[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?)?\\{0,8}["'`]?|\\{0,8}["'][ \t]*,[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?(?:(?:\\{0,8}["'])?value(?:\\{0,8}["'])?[ \t]*:[ \t]*)?\\{0,8}["'])/gi
+// A cookie or an attribute. A date has a comma inside, and another cookie may follow it: `Expires=Wed, 21 Oct …, b=…`.
+// A comma inside a value belongs to it, unless a blank or another name comes next. A name has no bracket of a call
+// and no value starts with `=`: `(auth=…` and `a===b` are code.
+const COOKIE_PAIR = /expires=(?:[a-z]{3,9},[ \t])?[^;,"'\\\n]{0,40}|([^\s=;,"'`\\(){}]{1,256})(?:=(?!=)(?:\\{0,8}")?((?:[^\s;,"'`\\]|,(?![ \t]|[^\s=;,"'`\\]{1,256}=))*))?/iy
+const COOKIE_NEXT = /\\{0,8}["'`][ \t]*,[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?\\{0,8}["'`]|(?:\\{0,8}")?[ \t]*[;,][ \t]*/y
+// The same with the value first: `{"value": "a=…", "name": "Cookie"}`.
+const VALUE_KEY = /\bvalue(?:\\{0,8}["'])?[ \t]*:[ \t]*(?=\\{0,8}["'])/gi
+const COOKIE_NAME_AFTER = /[ \t]*,[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?(?:\\{0,8}["'])?name(?:\\{0,8}["'])?[ \t]*:[ \t]*\\{0,8}["'](?:set-)?cookie\\{0,8}["']/iy
+const COOKIE_ATTRIBUTE = /^(?:max-age|domain|path|samesite|priority|version)$/i
+const SIGNS_IN = /sess|sid$|auth(?!or)|token|jwt|csrf|xsrf|remember|login|secret|passw|credential/i
+
+function isCookieSecret(name: string, value: string): boolean {
+  if (value.length > 4096) return true
+  // What a template or a shell fills in is no value, cut off at a quote too: `sid=${jar["sid"]}`.
+  if (!isSecretValue(value) || /^(?:[$#]?[({]|%[({sd]|<)/.test(value)) return false
+  // The last part of a name with colons names it; one before it counts under a digit only: `session:web=48213377`,
+  // but not a default in minified code (`token:n=defaultFromSomewhere`).
+  if (SIGNS_IN.test(name.slice(name.lastIndexOf(':') + 1))) return value.length >= 16 || /\d/.test(value) || (/[a-z]/.test(value) && /[A-Z]/.test(value))
+  if (SIGNS_IN.test(name) && /\d/.test(value)) return true
+  return value.split(',').some(part => isMadeWord(part) || /[A-Za-z0-9]{24,}/.test(part))
+}
+
+/**
+ * Reads the cookies of every header of a text, each from its place on. A header's reading ends where the next
+ * one starts, so no odd cookie hides the header after it; a header's name inside a value starts none.
+ */
+function cookiePairs(text: string, headers: readonly { at: number; from: number }[], out: Span[]) {
+  const nextSemicolon = finder(text, ';')
+  const lineEndFrom = finder(text, '\n')
+  let h = 0
+  const headerFrom = (at: number) => {
+    while (h < headers.length && headers[h]!.at < at) h++
+    return headers[h]?.at ?? Infinity
+  }
+  let read = -1
+  // To the end of a line that holds a real header, the word `cookie` inside a value stops nothing: `prefs={"cookie":1}; sid=…`.
+  let headerLine = -1
+  for (const { at, from } of headers) {
+    if (at < read) continue
+    read = from
+    let isHeader = from <= headerLine || /^(?:;|[^;\n(){}]{1,256}=(?![=>]))/.test(text.slice(read, read + 260))
+    while (read < headerFrom(read)) {
+      COOKIE_PAIR.lastIndex = read
+      const pair = COOKIE_PAIR.exec(text)
+      if (pair) {
+        const [, name, value] = pair
+        const end = pair.index + pair[0].length
+        // A name that runs into the next header is a place in a file: `tmp/cookie:12:Cookie: a=…`.
+        if (value === undefined && end > headerFrom(read)) break
+        read = end
+        if (value !== undefined) isHeader = true
+        if (name && value && !COOKIE_ATTRIBUTE.test(name) && isCookieSecret(name, value)) {
+          out.push({ start: read - value.length, end: read, text: masked('value'), hit: { kind: 'cookie', name }, rank: 3 })
+        }
+        COOKIE_NEXT.lastIndex = read
+        const next = COOKIE_NEXT.exec(text)
+        if (next) {
+          read += next[0].length
+          continue
+        }
+      }
+      // A cookie written against the rules (`name=John Smith`, `prefs={"a":1}`) hides none of those after it.
+      const semicolon = isHeader ? nextSemicolon(read) : -1
+      const nl = lineEndFrom(read)
+      if (semicolon < 0 || (nl >= 0 && semicolon > nl) || semicolon > headerFrom(read)) break
+      read = semicolon + 1
+      while (text[read] === ' ' || text[read] === '\t') read++
+    }
+    if (isHeader) {
+      const nl = lineEndFrom(read)
+      headerLine = nl < 0 ? text.length : nl
+    }
+  }
+}
+
+function cookies(text: string, out: Span[]) {
+  if (!/cookie/i.test(text)) return
+  cookiePairs(text, [...text.matchAll(COOKIE_HEADER)].map(m => ({ at: m.index, from: m.index + m[0].length })), out)
+  const quoteAt = quoteReader(text)
+  let read = 0
+  for (const m of text.matchAll(VALUE_KEY)) {
+    const quoted = m.index >= read ? quoteAt(m.index + m[0].length) : undefined
+    if (!quoted) continue
+    COOKIE_NAME_AFTER.lastIndex = quoted.close + 1
+    if (!COOKIE_NAME_AFTER.test(text)) continue
+    // What stands between the quotes and no more: the next header may follow on the same line.
+    const inside: Span[] = []
+    cookiePairs(text.slice(quoted.start, quoted.end), [{ at: -1, from: 0 }], inside)
+    for (const span of inside) out.push({ ...span, start: span.start + quoted.start, end: span.end + quoted.start })
+    read = quoted.close + 1
+  }
+}
+
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
 /** What base64 holds, where that is plain letters; nothing where it is bytes. Reads at most `limit` characters. */
@@ -1368,6 +1466,7 @@ function givenAway(text: string): Span[] {
   keyTails(text, all)
   urlPasswords(text, all)
   authHeaders(text, all)
+  cookies(text, all)
   dockerLogins(text, all)
   jwkParts(text, all)
   pairs(text, all)

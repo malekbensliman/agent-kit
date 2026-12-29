@@ -1039,6 +1039,72 @@ test("the line for the person names the review's kinds in words that read, one a
   expect(hitsInWords(redactText(text.split('\n').filter((_, k) => k % 2 === 0).join('\n')).hits)).toBe('1 password in a netrc file, 1 password in SQL, 1 authorization header')
 })
 
+// ── cookies ──
+
+test('a cookie that signs somebody in is hidden, and the others beside it stay', () => {
+  goes([
+    [`Cookie: session=${S}; theme=dark; _ga=GA1.2.1234567890.1700000000`, `Cookie: session=${V}; theme=dark; _ga=GA1.2.1234567890.1700000000`],
+    [`< set-cookie: sid=s%3A${S}.${S}; Path=/; Max-Age=3600; HttpOnly`, `< set-cookie: sid=${V}; Path=/; Max-Age=3600; HttpOnly`],
+    [`Set-Cookie: a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT, sid=${S}`, `Set-Cookie: a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT, sid=${V}`],
+    [`curl -H 'Cookie: sid=${S}' https://x.com`, `curl -H 'Cookie: sid=${V}' https://x.com`],
+    [`{"cookie": "theme=dark; JSESSIONID=${S}", "accept": "*/*"}`, `{"cookie": "theme=dark; JSESSIONID=${V}", "accept": "*/*"}`],
+    [`{"headers": "{\\"cookie\\": \\"sid=${S}\\"}"}`, `{"headers": "{\\"cookie\\": \\"sid=${V}\\"}"}`],
+    [`'set-cookie': [\n  'a=1; Path=/',\n  'sid=${S}; Secure'\n]`, `'set-cookie': [\n  'a=1; Path=/',\n  'sid=${V}; Secure'\n]`],
+    [` 1→"set-cookie": [\n 2→  "a=1",\n 3→  "sid=${S}"\n`, ` 1→"set-cookie": [\n 2→  "a=1",\n 3→  "sid=${V}"\n`],
+    [`Cookie: sid="${S}"; b=2`, `Cookie: sid="${V}"; b=2`],
+    [`{"name": "Cookie", "value": "sid=${S}"}`, `{"name": "Cookie", "value": "sid=${V}"}`],
+    [`[ 'cookie', 'sid=${S}', 'accept', '*/*' ]`, `[ 'cookie', 'sid=${V}', 'accept', '*/*' ]`],
+    [`{ name: 'Cookie', value: 'sid=${S}' }`, `{ name: 'Cookie', value: 'sid=${V}' }`],
+    [`{"value": "visitor=${S}", "name": "Set-Cookie"}`, `{"value": "visitor=${V}", "name": "Set-Cookie"}`],
+    [`{\n  'value': 'sid=${S}',\n  'name': 'cookie'\n}`, `{\n  'value': 'sid=${V}',\n  'name': 'cookie'\n}`],
+    [`Cookie: prefs={"cookie":1}; sid=${S}`, `Cookie: prefs={"cookie":1}; sid=${V}`],
+    [`Cookie: consent={"cookie":true,"x":1}; sid=${S}`, `Cookie: consent={"cookie":true,"x":1}; sid=${V}`],
+    // Several headers on one line, and a file called `cookie` before one: none is passed over.
+    [`[{"value":"a=1","name":"Set-Cookie"},{"value":"visitor=${S}; Path=/","name":"Set-Cookie"}]`, `[{"value":"a=1","name":"Set-Cookie"},{"value":"visitor=${V}; Path=/","name":"Set-Cookie"}]`],
+    [`[{"cookie":"a=1 b"},{"cookie":"visitor=${S}; b=2"}]`, `[{"cookie":"a=1 b"},{"cookie":"visitor=${V}; b=2"}]`],
+    [`tmp/cookie:12:Cookie: sid=${S}; b=2`, `tmp/cookie:12:Cookie: sid=${V}; b=2`],
+    ['Cookie: session:web=48213377; a:b=1', `Cookie: session:web=${V}; a:b=1`],
+    // A name with a colon or a slash in it, and a value with a comma.
+    [`Cookie: a0:session=${S}; sid=${S}`, `Cookie: a0:session=${V}; sid=${V}`],
+    [`Cookie: theme=dark; user/x=${S}`, `Cookie: theme=dark; user/x=${V}`],
+    [`Cookie: visitor=abc,${S.slice(0, 12)}; b=2`, `Cookie: visitor=${V}; b=2`],
+    // One cookie written against the rules hides none of those after it.
+    [`Cookie: name=John Smith; sid=${S}`, `Cookie: name=John Smith; sid=${V}`],
+    [`Cookie: prefs={"a":1}; sid=${S}`, `Cookie: prefs={"a":1}; sid=${V}`],
+    [`Cookie: a b=1; sid=${S}`, `Cookie: a b=1; sid=${V}`],
+    [`Cookie: theme=dark;; sid=${S}`, `Cookie: theme=dark;; sid=${V}`],
+    [`Cookie: sid=abc,${S}; b=2`, `Cookie: sid=${V}; b=2`],
+    // A name that says nothing: the value has to read like chance. One that says session: a digit is enough.
+    [`Cookie: visitor=${S}; sessionid=abc123`, `Cookie: visitor=${V}; sessionid=${V}`],
+    [`Cookie: sid=${S.repeat(400)}; b=2\nHost: a.com`, `Cookie: sid=${V}; b=2\nHost: a.com`],
+  ])
+  stays([
+    'Cookie: theme=dark; lang=en-US; _fbp=fb.1.1700000000000.1234567890',
+    'Set-Cookie: seen=1; Max-Age=31536000; Domain=.a1b2c3.example.com; Path=/; SameSite=Lax',
+    'Set-Cookie: sid=; Max-Age=0; Path=/',
+    'set-cookie: logged_in=yes; path=/',
+    'Cookie: session=<your-session>',
+    'Cookie: sid=$SID',
+    'cookie: `sid=${jar["sid9"]}`',
+    "headers: { cookie: 'session=' + token9 }",
+    'cookie: req.headers.cookie',
+    'Vary: Cookie, Accept-Encoding',
+    'c={cookie:a=b.d};if(sessionValue===normalizedCandidate)break;(auth=auth?encodeURIComponent(auth):q)',
+    `{"vary": ["Cookie", "Accept"]}`,
+    'function({cookie:t,auth:n=defaultFromSomewhere}){}',
+    "app.use(session({ cookie: { maxAge: 1 } })); const sid = 'x'",
+    'Cookie: the header a browser sends back, to keep a session',
+  ])
+  expect(hitsInWords(redactText(`Cookie: sid=${S}; csrf=${S}`).hits)).toBe('the values of sid and csrf')
+})
+
+for (const unit of ['cookie:', 'cookie: a=', 'cookie:a=b;', 'cookie: "a=1", ', 'cookie: [ ', 'Set-Cookie: expires=Wed, ', 'cookie: a=b c', 'cookie: a=b c;', 'cookie: a=b,', '"cookie", ', 'cookie value: "a', '"value": "a=b", "name": "cookie", ', 'cookie: a b=;', 'cookie:a;', 'cookie:a=b c;', 'a:cookie:', 'cookie:a={"cookie":1}; ']) {
+  test(`cookies are read in even time: ${JSON.stringify(unit)}`, { timeoutMs: 60_000 }, () => {
+    const { isEven, said } = growsEvenly(repeated(unit), 32_000)
+    expect(isEven, said).toBe(true)
+  })
+}
+
 // ── fault 34 ──
 
 const HEX = 'c0ffee1234' + '5678deadbe'
