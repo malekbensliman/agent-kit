@@ -139,6 +139,8 @@ type Row = {
 const row = (kind: Kind, program: string, words: string, does: string, target: TargetKind, extra: Partial<Row> = {}): Row => ({ kind, program, words, does, target, ...extra })
 
 const DRY = ['--dry-run', '--dryrun']
+// `-ab "LGTM"` is `-a -b "LGTM"`.
+const APPROVES = ['-a', '--approve', '-ab', '-aF']
 
 // prettier-ignore
 export const RULES: readonly Row[] = [
@@ -218,6 +220,8 @@ export const RULES: readonly Row[] = [
   row('Migrations',      'artisan',     'migrate|migrate:fresh|migrate:refresh|migrate:reset|migrate:rollback|migrate:install|db:wipe|db:seed', 'Runs Laravel migrations on the database at', 'db', { unless: ['--pretend'] }),
 
   row('Pushes to main',  'gh',          'pr merge',                                    'Merges pull request {1} into its base branch on', 'github'),
+  // An approval can be the last thing a merge waits for. It changes no branch itself: asked plainly.
+  row('Pushes to main',  'gh',          'pr review',                                   'Approves pull request {1} on',                   'github', { needs: APPROVES, minor: APPROVES }),
   row('Pushes to main',  'glab',        'mr merge|mr accept',                          'Merges merge request {1} into its target branch', 'none'),
   row('Pushes to main',  'git',         'subtree push',                                'Pushes a subtree to',                            'git'),
 
@@ -1422,6 +1426,9 @@ function githubWrite(call: Call, path: string, method: string, fields: string): 
   // `…/actions/workflows/deploy.yml/dispatches`: `gh workflow run deploy.yml` by the API.
   const dispatched = /\/actions\/workflows\/([^/]+)\/dispatches\/?$/.exec(path)?.[1]
   if (dispatched) return taskFinding(call, dispatched, call.args, 'gh workflow run')
+  // A review that approves, by its own words or those of its body: `-f event=APPROVE`, `{"event": "APPROVE"}`.
+  if ((/\/pulls\/[^/]+\/reviews(?:\/[^/]+\/events)?\/?$/.test(path) || (path === 'graphql' && /PullRequestReview/.test(fields))) && /\bAPPROVE\b/i.test(`${fields} ${call.input ?? ''}`))
+    return [{ kind: 'Pushes to main', rule: 'gh api', does: 'Approves a pull request through the GitHub API on', target: 'github', hints: { repo: /^repos\/([^/]+\/[^/]+)\//.exec(path)?.[1] }, call, isMinor: true, word: 'approve' }]
   const branch = /(?:^|\s)(?:branch|ref|base)=(?:refs\/heads\/)?(\S+)/.exec(fields)?.[1]
   const does =
     /\/pulls\/(?:\d+|[^/]*\$[^/]*)\/merge\/?$|\/merges\/?$/.test(path) || (path === 'graphql' && /mergePullRequest|mergeBranch|enablePullRequestAutoMerge/.test(fields))
@@ -1528,6 +1535,11 @@ export function judgeMcp(tool: string, input: unknown): Finding[] {
   if (MCP_READS.has(parts[0]!) || isReport) return []
   // `"branch": "refs/heads/main"` is main.
   const branch = typeof record.branch === 'string' ? record.branch.trim().replace(/^(?:refs\/)?heads\//, '') : undefined
+  const isGit = [...said].some(p => MCP_GIT.has(p)) || repoOf(record) !== undefined
+  // `approve_pull_request`, `pull_request_review_write { event: "APPROVE" }`.
+  if (isGit && (parts.includes('approve') || (parts.includes('review') && typeof record.event === 'string' && /^approve$/i.test(record.event.trim())))) {
+    return [{ kind: 'Pushes to main', rule: 'mcp approve', does: `Approves a pull request with ${plain(server, 40)} (${plain(name, 60)}) on`, target: 'github', hints: { repo: repoOf(record) }, call, isMinor: true, word: 'approve' }]
+  }
   for (const [pattern, kind, does] of MCP_ASKS) {
     if (!parts.some(p => pattern.test(p))) continue
     const environment = ['environment', 'target', 'env'].map(k => record[k]).find((v): v is string => typeof v === 'string')
@@ -1541,7 +1553,6 @@ export function judgeMcp(tool: string, input: unknown): Finding[] {
   }
   // A push of files straight onto main: `push_files`, `create_or_update_file`.
   // Only where the server or the input says git: a file saved to a drive is no push.
-  const isGit = [...said].some(p => MCP_GIT.has(p)) || repoOf(record) !== undefined
   const isWrite = isGit && parts.some(p => ['push', 'commit', 'create', 'update', 'delete', 'write'].includes(p)) && parts.some(p => ['file', 'files', 'push', 'commit'].includes(p))
   // `update_ref { ref: "heads/main" }` moves the branch itself.
   const ref = typeof record.ref === 'string' ? record.ref.trim().replace(/^(?:refs\/)?heads\//, '') : undefined
@@ -1748,7 +1759,8 @@ function functionsOf(read: Calls, command: string): Functions {
   const hasOptions = read.calls.some(c => isOne(c) && c.args.some(a => /(?:^|\s)-/.test(a)))
   const prints = (call: Call) =>
     !call.prefix && !call.isPipedToShell && !call.isDynamic && !call.hasHiddenArgs &&
-    (isOne(call) || PRINTS_ANY.has(call.program) || (call.program === 'rg' && !hasOptions && !call.args.some(a => /^--(?:pre|hostname)|^-.*[$`]/.test(a))))
+    // Bash runs a `$(…)` it is handed where it reads a number: `[[ "$1" -eq 1 ]]` of `a[$(firebase deploy)]`.
+    (isOne(call) ? !call.args.some(a => /\$\(|`/.test(a)) : PRINTS_ANY.has(call.program) || (call.program === 'rg' && !hasOptions && !call.args.some(a => /^--(?:pre|hostname)|^-.*[$`]/.test(a))))
   // What the reader took off a program's front runs things too (`source`, `at now`, `make -f -`, a bare `sh`), but for a shell whose text it read.
   const isRead = read.wrappers.every(w => /^(?:ba|z|da)?sh -[a-z]*c$/.test(w))
   const isPrinting = isRead && !read.isUnsure && !read.blind.length && !read.fetched.length && !read.code.length && read.calls.every(prints)

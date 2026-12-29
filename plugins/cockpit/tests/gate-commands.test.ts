@@ -175,6 +175,11 @@ test('text that reaches something that runs it is asked about as production is',
   expect(RUNS.filter(command => !asksHard(command))).toEqual([])
 })
 
+test('an approval is asked about once: it changes no branch itself', () => {
+  expect(asks('gh pr review 12 --approve')).toBe(true)
+  expect(asksHard('gh pr review 12 --approve')).toBe(false)
+})
+
 test('a program from a variable is asked about plainly, wherever the shell runs it', () => {
   // `$TOOL deploy` names no program: asked, and as production only where a name in it says so.
   for (const command of ['$TOOL deploy', 'cd "${X:-$($TOOL deploy)}"', 'echo "${OUT:-$($TOOL deploy)}"']) {
@@ -230,6 +235,7 @@ test('a function that only prints passes with any words, and one that can run th
     'r(){ sh; }; { echo vercel --prod; ls; } | r',
     'r(){ sh; }; echo vercel --prod | (r)',
     'r(){ for p in "$@"; do PAGER=$p git log; done; }; r vercel',
+    `r(){ [[ "$1" -eq 1 ]]; }; r 'a[$(firebase deploy)]'`,
     // Beside anything that isn't printing, nothing is excused; past `sudo` or a path it is no function.
     'g(){ grep "$1" f; }; g vercel; npm run deploy',
     'g(){ echo "$1"; }; sudo g vercel',
@@ -1046,6 +1052,11 @@ test('an MCP tool: a file saved to a drive is no push, and SQL, commands and del
   expect(kind('mcp__gitlab__create_or_update_file', { branch: 'main' })).toEqual(['Pushes to main'])
   expect(kind('mcp__github__update_ref', { ref: 'heads/main', sha: 'abc' })).toEqual(['Pushes to main'])
   expect(kind('mcp__github__pull_request_write', { method: 'merge' })).toEqual(['Pushes to main'])
+  // An approval too; a comment, and an approval of something else, are none.
+  expect(kind('mcp__github__pull_request_review_write', { method: 'create', event: 'APPROVE', owner: 'o', repo: 'r' })).toEqual(['Pushes to main'])
+  expect(kind('mcp__github__approve_pull_request', { owner: 'o', repo: 'r' })).toEqual(['Pushes to main'])
+  expect(kind('mcp__github__pull_request_review_write', { method: 'create', event: 'COMMENT', owner: 'o', repo: 'r' })).toEqual([])
+  expect(kind('mcp__expenses__approve_report', { id: 1 })).toEqual([])
   for (const [tool, input] of [
     ['mcp__postgres__query', { sql: 'ALTER TABLE users DROP COLUMN email' }], ['mcp__neon__run_sql', { sql: 'DROP TABLE users' }], ['mcp__neon__run_sql_transaction', { sqlStatements: ['DROP TABLE users'] }],
     ['mcp__supabase__execute_sql', { query: 'DROP TABLE users' }],
