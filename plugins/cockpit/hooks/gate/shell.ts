@@ -22,7 +22,7 @@ export type Word = {
   hasExpansion: boolean
   /** As it was written, for a word with an expansion: `$(which alembic)`, `<(echo …)`. */
   raw?: string
-  /** Written with quotes or a backslash: `"[["` is a word like any other, not the keyword. */
+  /** Written with quotes, a backslash or a carriage return at its end: `"[["` is a word like any other, not the keyword. */
   isQuoted?: boolean
 }
 
@@ -70,6 +70,8 @@ const REDIRECTS = new Set(['&>>', '&>', '>>', '>|', '>&', '<<<', '<<-', '<<', '<
 const OUTPUTS = new Set(['&>>', '&>', '>>', '>|', '>'])
 const SEPARATORS = new Set(['&&', '||', '|', '|&', '&', ';', ';;', ';&', ';;&', '\n'])
 const LEADING_KEYWORDS = new Set(['!', 'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', '{', '}', 'esac', 'coproc'])
+// What they open runs nothing itself: a test, a list of words, the patterns of a `case`.
+const OPENS_DATA = new Set(['[[', 'for', 'select', 'case'])
 const ENDS_WORD = new Set([' ', '\t', '\n', ';', '&', '|', '(', ')', '<', '>'])
 
 // Past this the reader stops. A megabyte is read whole, so that a megabyte of
@@ -80,6 +82,10 @@ const MAX_DEPTH = 6
 
 // Ways to say "the branch I'm on": the word means HEAD.
 const CURRENT_BRANCH = /^\s*git\s+(?:-C\s+\S+\s+)?(?:branch\s+--show-current|rev-parse\s+--abbrev-ref\s+HEAD|symbolic-ref\s+(?:(?:--short|-q|--quiet)\s+)+HEAD|name-rev\s+--name-only\s+HEAD)\s*$/
+
+// What the shell takes for its own grammar: `"case"` and `\case` name a program.
+const isKeyword = (w: Word | undefined, text: string) => w?.text === text && !w.isQuoted
+const isLeading = (w: Word) => LEADING_KEYWORDS.has(w.text) && !w.isQuoted
 
 const isNameStart = (c: string | undefined) => c !== undefined && /[A-Za-z_]/.test(c)
 const isNameChar = (c: string | undefined) => c !== undefined && /[A-Za-z0-9_]/.test(c)
@@ -164,6 +170,14 @@ export function ansiC(body: string): string {
   })
 }
 
+// In an unquoted heredoc a line that ends in `\` is one with the next. Joined, a
+// line may be the delimiter, or the line taken for it may be part of another.
+function mayEndElsewhere(body: string, delim: string): boolean {
+  if (!body.includes('\\\n')) return false
+  const joined = body.replace(/\\([^])/g, (pair, c: string) => (c === '\n' ? '' : pair))
+  return !joined.endsWith('\n') || joined.split('\n').includes(delim)
+}
+
 type Lexed = { tokens: Token[]; subs: string[]; comments: string[]; isUnsure: boolean }
 
 /**
@@ -178,6 +192,8 @@ function lex(text: string, isPowerShell: boolean): Lexed {
   const pending: { token: Token & { kind: 'op' }; delim: string; strip: boolean; isQuoted: boolean; isClosed?: boolean }[] = []
   let i = 0
   const n = text.length
+  // Just past a word or a `)`, where the shell may read on in the same word: `<(a)#b` is one, `(a)#b` isn't.
+  let joint = -1
 
   const readHeredocs = () => {
     for (const h of pending.splice(0)) {
@@ -196,7 +212,7 @@ function lex(text: string, isPowerShell: boolean): Lexed {
       }
       // Bash reads a heredoc that never ends to the end of the text, with a
       // warning; zsh refuses it. Either way it can't be read with confidence.
-      if (!h.isClosed) isUnsure = true
+      if (!h.isClosed || (!h.isQuoted && mayEndElsewhere(body, h.delim))) isUnsure = true
       // Bash runs a heredoc that never ends up to the end of the text. An
       // unquoted one expands: what it substitutes runs.
       h.token.heredoc = { body, isQuoted: h.isQuoted }
@@ -208,10 +224,13 @@ function lex(text: string, isPowerShell: boolean): Lexed {
   while (i < n) {
     const c = text[i]!
     if (c === ' ' || c === '\t' || c === '\r') {
+      // Only at a line's end is it nothing to a shell: elsewhere it is part of a word, `\r#` too.
+      if (c === '\r' && !isPowerShell && i + 1 < n && text[i + 1] !== '\n') isUnsure = true
       i++
       continue
     }
     if (c === '\\' && text[i + 1] === '\n') {
+      if (joint === i) joint += 2
       i += 2
       continue
     }
@@ -222,6 +241,7 @@ function lex(text: string, isPowerShell: boolean): Lexed {
       continue
     }
     if (c === '#') {
+      if (joint === i) isUnsure = true
       const end = text.indexOf('\n', i)
       comments.push(text.slice(i + 1, end < 0 ? n : end))
       i = end < 0 ? n : end
@@ -229,6 +249,8 @@ function lex(text: string, isPowerShell: boolean): Lexed {
     }
     // A process substitution runs its body: `diff <(firebase …) x`.
     if ((c === '<' || c === '>') && text[i + 1] === '(') {
+      const before = tokens.at(-1)
+      if (joint === i && before?.kind === 'word') before.word.isQuoted = true // `[[<(a)` is no `[[`
       const end = closing(text, i + 1, '(', ')')
       if (end < 0) {
         isUnsure = true
@@ -238,9 +260,12 @@ function lex(text: string, isPowerShell: boolean): Lexed {
         subs.push(text.slice(i + 2, end))
         tokens.push({ kind: 'word', word: { text: '<(…)', hasExpansion: true, raw: text.slice(i, end + 1) } })
         i = end + 1
+        joint = i
       }
       continue
     }
+    // PowerShell's `<# … #>` ends where it says, not with the line: what follows runs.
+    if (isPowerShell && c === '<' && text[i + 1] === '#') isUnsure = true
     // PowerShell's call operator: `& firebase deploy` runs firebase.
     if (isPowerShell && c === '&' && text[i + 1] !== '&') {
       i++
@@ -251,6 +276,7 @@ function lex(text: string, isPowerShell: boolean): Lexed {
       const token: Token & { kind: 'op' } = { kind: 'op', op }
       tokens.push(token)
       i += op.length
+      if (op === ')') joint = i
       if (op === '<<' || op === '<<-') {
         // The delimiter is the next word, its quotes removed; quoted, nothing in the body runs.
         while (text[i] === ' ' || text[i] === '\t') i++
@@ -268,6 +294,7 @@ function lex(text: string, isPowerShell: boolean): Lexed {
       continue
     }
     const word = readWord()
+    joint = i
     if (word) tokens.push({ kind: 'word', word })
     // Never stand still: a character no rule takes is passed over.
     else i++
@@ -335,7 +362,9 @@ function lex(text: string, isPowerShell: boolean): Lexed {
     }
     if (i <= start) return undefined
     const written = text.slice(start, i)
-    return { text: out, hasExpansion, ...(hasExpansion ? { raw: written } : {}), ...(written !== out ? { isQuoted: true } : {}) }
+    // A continued line is no quote: the shell joins it before it looks for keywords.
+    const isQuoted = written.replaceAll('\\\n', '') !== out || (text[i] === '\r' && !isPowerShell)
+    return { text: out, hasExpansion, ...(hasExpansion ? { raw: written } : {}), ...(isQuoted ? { isQuoted } : {}) }
   }
 
   // Inside double quotes: \ escapes only $ ` " \ and a newline.
@@ -450,12 +479,23 @@ export function readScript(given: string, isPowerShell = false, depth = 0): Scri
   let previous: Simple | undefined
   let isPiped = false
 
+  // Only a plain `case word in` is read. With its `in` elsewhere, or an `esac`
+  // before any pattern, where the `case` ends is anyone's guess.
+  const opensCase = () => {
+    const at = words.findIndex(w => !isLeading(w))
+    if (!isKeyword(words[at], 'case')) return false
+    if (!isKeyword(words[at + 2], 'in') || words.some(w => isKeyword(w, 'esac'))) isUnsure = true
+    return true
+  }
   const flush = (separator: string) => {
-    const first = words.find(w => !LEADING_KEYWORDS.has(w.text) || w.text === 'esac')?.text
-    if (first === 'case') {
+    const first = words.find(w => !isLeading(w) || w.text === 'esac')
+    if (opensCase()) {
       caseDepth++
       isPattern = true
-    } else if (first === 'esac' && caseDepth) caseDepth--
+    } else if (isKeyword(first, 'esac') && caseDepth) {
+      caseDepth--
+      isPattern = false
+    }
     const simple = toSimple(words, io, lists)
     words = []
     io = { stdin: [], heredocs: [], inputFiles: [], outputFiles: [] }
@@ -472,11 +512,18 @@ export function readScript(given: string, isPowerShell = false, depth = 0): Scri
   // Inside `[[ … ]]` the signs `||`, `&&`, `(`, `<` and `>` belong to the test:
   // it compares, and starts nothing but its substitutions.
   let isTest = false
+  // After a redirect or a `)`, `[[` and `case` may be plain words: `v=(1) [[ a || b` runs b.
+  let isAfterOp = false
+  // Only words that lead into a command so far: `if ! {`.
+  let isAtStart = true
   for (let k = 0; k < tokens.length; k++) {
     const t = tokens[k]!
     if (t.kind === 'word') {
-      if (t.word.text === '[[' && !t.word.hasExpansion && !t.word.isQuoted && words.every(w => LEADING_KEYWORDS.has(w.text))) isTest = true
-      else if (t.word.text === ']]') isTest = false
+      if (!words.length) isAtStart = true
+      if (isAtStart && isAfterOp && OPENS_DATA.has(t.word.text)) isUnsure = true
+      if (isAtStart && isKeyword(t.word, '[[') && !(caseDepth && isPattern)) isTest = true
+      else if (isKeyword(t.word, ']]')) isTest = false
+      isAtStart &&= isLeading(t.word)
       words.push(t.word)
       continue
     }
@@ -484,7 +531,11 @@ export function readScript(given: string, isPowerShell = false, depth = 0): Scri
       words.push({ text: t.op, hasExpansion: false })
       continue
     }
+    // A line or a `;` ended the test before its `]]` did. It may go on over the
+    // next line, but zsh runs that line when the test is malformed.
+    if (isTest) isUnsure = true
     isTest = false
+    isAfterOp = REDIRECTS.has(t.op)
     if (REDIRECTS.has(t.op)) {
       const target = tokens[k + 1]
       if (t.op === '<<' || t.op === '<<-') {
@@ -515,8 +566,7 @@ export function readScript(given: string, isPowerShell = false, depth = 0): Scri
     }
     if (t.op === ')') {
       // `case "$1" in "git push") …`: the first pattern stands in the same line as `case` itself.
-      const lead = words.find(w => !LEADING_KEYWORDS.has(w.text))?.text
-      if (lead === 'case' && words.some(w => w.text === 'in')) {
+      if (opensCase() && words.some(w => w.text === 'in')) {
         caseDepth++
         lists.push(words.map(w => w.text).join(' '))
         words = []
@@ -524,13 +574,14 @@ export function readScript(given: string, isPowerShell = false, depth = 0): Scri
         continue
       }
       // In a `case`, `pattern)` ends a pattern, not a subshell.
-      if (caseDepth && isPattern) {
+      if (caseDepth && isPattern && !isKeyword(words[0], 'esac')) {
         lists.push(words.map(w => w.text).join(' '))
         words = []
         isPattern = false
         continue
       }
       flush(';')
+      isAfterOp = true
       if (parens > 0) {
         parens--
         items.push({ kind: 'close' })
@@ -540,7 +591,7 @@ export function readScript(given: string, isPowerShell = false, depth = 0): Scri
     if (SEPARATORS.has(t.op)) {
       if (t.op === '\n' && caseDepth && isPattern && !words.length) continue
       // In a `case` pattern, `a|b)` is two alternatives, not a pipe.
-      if (t.op === '|' && caseDepth && isPattern) {
+      if (t.op === '|' && caseDepth && isPattern && !isKeyword(words[0], 'esac')) {
         lists.push(words.map(w => w.text).join(' '))
         words = []
         continue
@@ -549,7 +600,7 @@ export function readScript(given: string, isPowerShell = false, depth = 0): Scri
     }
   }
   flush(';')
-  if (parens > 0) isUnsure = true
+  if (parens > 0 || caseDepth > 0 || isTest) isUnsure = true
   return { items, isUnsure, comments, lists }
 }
 
@@ -561,19 +612,19 @@ function toSimple(raw: Word[], io: IO, lists: string[] = []): Simple | undefined
   // Cut once, however many stand there: a megabyte of `{ ` is one cut, not one for each.
   const skipKeywords = () => {
     let k = 0
-    while (k < words.length && LEADING_KEYWORDS.has(words[k]!.text)) k++
+    while (k < words.length && isLeading(words[k]!)) k++
     if (k) words = words.slice(k)
   }
   skipKeywords()
   // `function name { … }`: the body is the command.
-  if (words[0]?.text === 'function') {
+  if (isKeyword(words[0], 'function')) {
     if (words[1]) lists.push(words[1].text)
     words = words.slice(2)
     skipKeywords()
   }
   // A test, or the word lists of `for`, `select` and `case`, run nothing.
   if (!words.length) return undefined
-  if (['[[', 'for', 'select', 'case'].includes(words[0]!.text)) {
+  if (OPENS_DATA.has(words[0]!.text) && !words[0]!.isQuoted) {
     lists.push(words.map(w => w.text).join(' '))
     return undefined
   }

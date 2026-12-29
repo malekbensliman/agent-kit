@@ -4,7 +4,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { RULES, asked, judge as judgeAll } from '../hooks/gate/rules'
-import { ASKS, FOUND, FOUND_PASSES, PASSES, RED_TEAM, RED_TEAM_SECOND } from './gate.cases'
+import { ASKS, FOUND, FOUND_PASSES, MISREAD, MISREAD_PASSES, PASSES, RED_TEAM, RED_TEAM_SECOND } from './gate.cases'
 
 // What the line alone asks: a task named for nothing (`npm test`) asks only for what its body is read to do.
 const judge = (tool: unknown, input: unknown) => asked(judgeAll(tool, input))
@@ -31,6 +31,14 @@ test('every command in a line is judged, and each one says what it does', () => 
   const found = judge('Bash', { command: 'npm test && firebase deploy -P prod && npx drizzle-kit push && git push origin main' })
   expect(found.map(f => f.kind)).toEqual(['Firebase', 'Migrations', 'Pushes to main'])
   expect(found.map(f => f.does)).toEqual(['Deploys to', 'Pushes the schema to the database at', 'Pushes to'])
+})
+
+test('a push is asked about where the shell runs it and the text only looks like a comment, a pattern or a heredoc', () => {
+  // As a push, or as a line that can't be read: either way the person is asked.
+  expect(MISREAD.filter(command => !kinds(command).length)).toEqual([])
+  expect(MISREAD_PASSES.filter(command => kinds(command).length)).toEqual([])
+  expect(judge('PowerShell', { command: '<# a note #> git push origin main' })).not.toEqual([])
+  expect(judge('PowerShell', { command: 'dir # git push origin main' })).toEqual([])
 })
 
 test('Monitor and PowerShell carry commands too; other tools carry none', () => {
