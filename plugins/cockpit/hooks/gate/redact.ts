@@ -460,10 +460,14 @@ function authHeaders(text: string, out: Span[]) {
 }
 
 // `Cookie: a=…; b=…` and `Set-Cookie: a=…; Path=/`, as curl, a log and a JSON or JavaScript list of headers print
-// them. Each cookie is judged by itself: one that signs somebody in goes, and `theme=dark` and Google's `_ga` stay.
-const COOKIE_HEADER = /\b(?:set-)?cookie\\{0,8}["']?[ \t]*:[ \t]*(?:\[[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?)?\\{0,8}["'`]?/gi
+// them, and as a name and a value: `{"name": "Cookie", "value": "a=…"}`. Each cookie is judged by itself: one that
+// signs somebody in goes, and `theme=dark` and Google's `_ga` stay.
+const COOKIE_HEADER =
+  /\b(?:set-)?cookie(?:\\{0,8}["']?[ \t]*:[ \t]*(?:\[[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?)?\\{0,8}["'`]?|\\{0,8}["'][ \t]*,[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?(?:\\{0,8}"value\\{0,8}"[ \t]*:[ \t]*)?\\{0,8}["'])/gi
 // A cookie or an attribute. A date has a comma inside, and another cookie may follow it: `Expires=Wed, 21 Oct …, b=…`.
-const COOKIE_PAIR = /expires=(?:[a-z]{3,9},[ \t])?[^;,"'\\\n]{0,40}|([^\s=;,"'`\\]{1,256})(?:=(?:\\{0,8}")?([^\s;,"'`\\]*))?/iy
+// A comma inside a value belongs to it, unless a blank or another name comes next. A name has no bracket of a call
+// and no value starts with `=`: `(auth=…` and `a===b` are code.
+const COOKIE_PAIR = /expires=(?:[a-z]{3,9},[ \t])?[^;,"'\\\n]{0,40}|([\w!#$%&*+.^|~[\]-]{1,256})(?:=(?!=)(?:\\{0,8}")?((?:[^\s;,"'`\\]|,(?![ \t]|[^\s=;,"'`\\]{1,256}=))*))?/iy
 const COOKIE_NEXT = /\\{0,8}["'`][ \t]*,[ \t\r\n]*(?:\d+(?:→|\t)[ \t]*)?\\{0,8}["'`]|(?:\\{0,8}")?[ \t]*[;,][ \t]*/y
 const COOKIE_ATTRIBUTE = /^(?:max-age|domain|path|samesite|priority|version)$/i
 const SIGNS_IN = /sess|sid$|auth(?!or)|token|jwt|csrf|xsrf|remember|login|secret|passw|credential/i
@@ -472,29 +476,42 @@ function isCookieSecret(name: string, value: string): boolean {
   if (value.length > 4096) return true
   // What a template or a shell fills in is no value, cut off at a quote too: `sid=${jar["sid"]}`.
   if (!isSecretValue(value) || /^(?:[$#]?[({]|%[({sd]|<)/.test(value)) return false
-  if (SIGNS_IN.test(name)) return /\d/.test(value) || (/[a-z]/.test(value) && /[A-Z]/.test(value))
+  if (SIGNS_IN.test(name)) return value.length >= 16 || /\d/.test(value) || (/[a-z]/.test(value) && /[A-Z]/.test(value))
   return isMadeWord(value) || /[A-Za-z0-9]{24,}/.test(value)
 }
 
 function cookies(text: string, out: Span[]) {
+  const nextSemicolon = finder(text, ';')
+  const lineEndFrom = finder(text, '\n')
   // Where the last header was read to: `cookie:` inside a value starts nothing new.
   let read = -1
   for (const m of text.matchAll(COOKIE_HEADER)) {
     if (m.index < read) continue
     read = m.index + m[0].length
+    let isHeader = text[read] === ';'
     for (;;) {
       COOKIE_PAIR.lastIndex = read
       const pair = COOKIE_PAIR.exec(text)
-      if (!pair) break
-      read = pair.index + pair[0].length
-      const [, name, value] = pair
-      if (name && value && !COOKIE_ATTRIBUTE.test(name) && isCookieSecret(name, value)) {
-        out.push({ start: read - value.length, end: read, text: masked('value'), hit: { kind: 'cookie', name }, rank: 3 })
+      if (pair) {
+        read = pair.index + pair[0].length
+        const [, name, value] = pair
+        if (value !== undefined) isHeader = true
+        if (name && value && !COOKIE_ATTRIBUTE.test(name) && isCookieSecret(name, value)) {
+          out.push({ start: read - value.length, end: read, text: masked('value'), hit: { kind: 'cookie', name }, rank: 3 })
+        }
+        COOKIE_NEXT.lastIndex = read
+        const next = COOKIE_NEXT.exec(text)
+        if (next) {
+          read += next[0].length
+          continue
+        }
       }
-      COOKIE_NEXT.lastIndex = read
-      const next = COOKIE_NEXT.exec(text)
-      if (!next) break
-      read += next[0].length
+      // A cookie written against the rules (`name=John Smith`, `prefs={"a":1}`) hides none of those after it.
+      const semicolon = isHeader ? nextSemicolon(read) : -1
+      const nl = lineEndFrom(read)
+      if (semicolon < 0 || (nl >= 0 && semicolon > nl)) break
+      read = semicolon + 1
+      while (text[read] === ' ' || text[read] === '\t') read++
     }
   }
 }

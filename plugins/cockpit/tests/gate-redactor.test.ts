@@ -1010,6 +1010,13 @@ test('a cookie that signs somebody in is hidden, and the others beside it stay',
     [`'set-cookie': [\n  'a=1; Path=/',\n  'sid=${S}; Secure'\n]`, `'set-cookie': [\n  'a=1; Path=/',\n  'sid=${V}; Secure'\n]`],
     [` 1→"set-cookie": [\n 2→  "a=1",\n 3→  "sid=${S}"\n`, ` 1→"set-cookie": [\n 2→  "a=1",\n 3→  "sid=${V}"\n`],
     [`Cookie: sid="${S}"; b=2`, `Cookie: sid="${V}"; b=2`],
+    [`{"name": "Cookie", "value": "sid=${S}"}`, `{"name": "Cookie", "value": "sid=${V}"}`],
+    [`[ 'cookie', 'sid=${S}', 'accept', '*/*' ]`, `[ 'cookie', 'sid=${V}', 'accept', '*/*' ]`],
+    // One cookie written against the rules hides none of those after it.
+    [`Cookie: name=John Smith; sid=${S}`, `Cookie: name=John Smith; sid=${V}`],
+    [`Cookie: prefs={"a":1}; sid=${S}`, `Cookie: prefs={"a":1}; sid=${V}`],
+    [`Cookie: theme=dark;; sid=${S}`, `Cookie: theme=dark;; sid=${V}`],
+    [`Cookie: sid=abc,${S}; b=2`, `Cookie: sid=${V}; b=2`],
     // A name that says nothing: the value has to read like chance. One that says session: a digit is enough.
     [`Cookie: visitor=${S}; sessionid=abc123`, `Cookie: visitor=${V}; sessionid=${V}`],
     [`Cookie: sid=${S.repeat(400)}; b=2\nHost: a.com`, `Cookie: sid=${V}; b=2\nHost: a.com`],
@@ -1025,12 +1032,15 @@ test('a cookie that signs somebody in is hidden, and the others beside it stay',
     "headers: { cookie: 'session=' + token9 }",
     'cookie: req.headers.cookie',
     'Vary: Cookie, Accept-Encoding',
+    'c={cookie:a=b.d};if(sessionValue===normalizedCandidate)break;(auth=auth?encodeURIComponent(auth):q)',
+    `{"vary": ["Cookie", "Accept"]}`,
+    "app.use(session({ cookie: { maxAge: 1 } })); const sid = 'x'",
     'Cookie: the header a browser sends back, to keep a session',
   ])
   expect(hitsInWords(redactText(`Cookie: sid=${S}; csrf=${S}`).hits)).toBe('the values of sid and csrf')
 })
 
-for (const unit of ['cookie:', 'cookie: a=', 'cookie:a=b;', 'cookie: "a=1", ', 'cookie: [ ', 'Set-Cookie: expires=Wed, ']) {
+for (const unit of ['cookie:', 'cookie: a=', 'cookie:a=b;', 'cookie: "a=1", ', 'cookie: [ ', 'Set-Cookie: expires=Wed, ', 'cookie: a=b c', 'cookie: a=b c;', 'cookie: a=b,', '"cookie", ']) {
   test(`cookies are read in even time: ${JSON.stringify(unit)}`, { timeoutMs: 60_000 }, () => {
     const { isEven, said } = growsEvenly(repeated(unit), 32_000)
     expect(isEven, said).toBe(true)
