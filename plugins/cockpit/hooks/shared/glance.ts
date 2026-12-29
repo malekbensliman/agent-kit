@@ -1,6 +1,6 @@
 // What an area says of itself in a few words, for the home page. Each area
 // exports a function that answers with one, from what it already knows: a
-// glance starts no read of its own.
+// glance waits for no read of its own.
 import type { Look } from './look'
 
 export type Glance = {

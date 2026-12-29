@@ -99,6 +99,7 @@ test('an inline formula is Unicode only where Unicode is faithful', () => {
     // A slash and a root take in what stands right after them and no more: the rest needs brackets to say so.
     ['\\frac{1}{2x}', '1/(2x)'],
     ['\\sqrt{2\\pi}', '√(2π)'],
+    ['\\frac{1}{\\sqrt{2\\pi}}', '1/√(2π)'],
     ['\\frac{\\sigma}{\\sqrt{n}}', 'σ/√n'],
     ['\\frac{d}{dx} f(x)', 'd/dx f(x)'],
     ['f(x \\mid \\mu, \\sigma)', 'f(x ∣ μ, σ)'],
@@ -111,6 +112,24 @@ test('an inline formula is Unicode only where Unicode is faithful', () => {
     ['\\input{x}', undefined],
   ]
   for (const [tex, text] of cases) expect(toUnicode(tex)).toBe(text)
+})
+
+test('where Unicode has no raised or lowered character, the script stands on the line', () => {
+  const cases: [string, string | undefined][] = [
+    ['\\frac{1}{\\sqrt{2\\pi}}e^{-x^2/2}', '1/√(2π) e^(−x²/2)'],
+    ['e^{i\\pi}', 'e^(iπ)'],
+    ['x_b', 'x_b'],
+    ['2^{\\frac{n}{2}}', '2^(n/2)'],
+    ['\\int_{-\\infty}^{\\infty} f', '∫_(−∞)^∞ f'],
+    ['x^2', 'x²'],
+    ['\\mathfrak{g}(1)', undefined],
+    ['\\begin{matrix}1\\end{matrix}', undefined],
+  ]
+  for (const [tex, text] of cases) expect(toUnicode(tex, true)).toBe(text)
+  // In a sentence it is read so, and the picture that has it right still stands below.
+  const doc = splitDocument('The density is $\\frac{1}{\\sqrt{2\\pi}}e^{-x^2/2}$ here.')
+  expect((doc.parts[0] as TextPart).text).toBe('The density is 1/√(2*π*) *e*^(−*x*²/2) here.')
+  expect(doc.parts[1]).toMatchObject({ kind: 'picture', formulas: [{ tex: '\\frac{1}{\\sqrt{2\\pi}}e^{-x^2/2}' }] })
 })
 
 test('a formula goes to latex in one display layout, numbered nowhere', () => {
@@ -177,7 +196,7 @@ test('a price is not a formula', () => {
 test('inline formulas read as text where they can; the rest go below their paragraph', () => {
   const doc = splitDocument('Let $x^2$ and $\\mathfrak{g}(n)$ and $e^{i\\pi}$ hold.\n\nNext.')
   expect(doc.parts.map(p => p.kind)).toEqual(['text', 'picture', 'text'])
-  expect((doc.parts[0] as TextPart).text).toBe('Let *x*² and `\\mathfrak{g}(n)` and `e^{i\\pi}` hold.')
+  expect((doc.parts[0] as TextPart).text).toBe('Let *x*² and `\\mathfrak{g}(n)` and *e*^(*iπ*) hold.')
   const below = doc.parts[1] as PicturePart
   expect(below.formulas).toEqual([{ tex: '\\mathfrak{g}(n) \\qquad e^{i\\pi}', isDisplay: false }])
   expect(below.alt).toBe('\\mathfrak{g}(n) · e^{i\\pi}')

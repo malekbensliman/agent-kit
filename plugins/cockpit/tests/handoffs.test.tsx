@@ -23,6 +23,8 @@ type World = {
   /** What was asked of the disk and of git. */
   asked: string[]
   isShown: boolean
+  /** The tab that the sidebar is turned to. */
+  at: 'handoffs' | 'home'
   /** The environment beside HOME. */
   env: Record<string, string>
   /** What a program answers, by its name: else it can't be run. */
@@ -34,7 +36,7 @@ type World = {
 
 /** An engine over a repository with a second checkout, turned to the Handoffs tab. */
 function engine(on: On, over: Partial<World> = {}) {
-  const w: World = { files: {}, changed: {}, locked: [], asked: [], isShown: true, env: {}, programs: {}, copied: [], prompts: [], ...over }
+  const w: World = { files: {}, changed: {}, locked: [], asked: [], isShown: true, at: 'handoffs', env: {}, programs: {}, copied: [], prompts: [], ...over }
   const clock = mock.clock(on, { now: NOW })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? '/home/me' : w.env[e.name] }))
   on('session.info', () => ({ value: { transcriptPath: '', platform: 'macos', isHosted: false } }) as never)
@@ -66,7 +68,7 @@ function engine(on: On, over: Partial<World> = {}) {
   on('fs.read', ($, e) => (e.path in w.files ? { value: w.files[e.path] } : { deny: 'ENOENT: no such file' }) as never)
   on('prompt.submit', ($, e) => (w.prompts.push({ text: e.text, context: e.context, origin: e.origin }), { text: e.text }))
   on('ui.panes', () => ({ value: [sidebar(w.isShown)] }))
-  turnedTo(on, 'handoffs')
+  turnedTo(on, w.at)
   return { w, clock }
 }
 
@@ -360,6 +362,31 @@ test('nothing is looked for once the tab is hidden', { timeoutMs: 60_000 }, asyn
   await clock.advance(4000)
   const hidden = count()
   await clock.advance(60_000)
+  expect(count()).toBe(hidden)
+  await ui.unmount()
+})
+
+test('the home page stops counting a note that another session finished, and looks less often than the tab', { timeoutMs: 60_000 }, async ($, on) => {
+  const { w, clock } = engine(on, { files: { ...ALL }, at: 'home' })
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await clock.settle()
+  await ui.redraw()
+  expect(await text(ui)).toContain('3 open')
+  const count = () => w.asked.filter(what => what.includes(NOTES)).length
+  const before = count()
+  for (const path of Object.keys(w.files).filter(p => p.endsWith('2026-12-27-webhook.md'))) delete w.files[path]
+  await clock.advance(8000)
+  expect(count()).toBe(before)
+  await clock.advance(14_000)
+  await clock.settle()
+  await ui.redraw()
+  expect(await text(ui)).toContain('2 open')
+  // Hidden, it is left alone.
+  w.isShown = false
+  await clock.advance(20_000)
+  const hidden = count()
+  await clock.advance(120_000)
   expect(count()).toBe(hidden)
   await ui.unmount()
 })

@@ -178,6 +178,12 @@ test('text that reaches something that runs it is asked about as production is',
 test('an approval is asked about once: it changes no branch itself', () => {
   expect(asks('gh pr review 12 --approve')).toBe(true)
   expect(asksHard('gh pr review 12 --approve')).toBe(false)
+  for (const command of ['gh pr review 12 -abLGTM', 'glab mr approve 12', 'gh api repos/o/r/pulls/12/reviews --input review.json', 'gh api repos/o/r/pulls/12/reviews -f event=$EVENT']) {
+    expect(asks(command), command).toBe(true)
+    expect(asksHard(command), command).toBe(false)
+  }
+  // Beside a merge in the same request, it is the merge that counts.
+  expect(asksHard(`gh api graphql -f query='mutation { a: addPullRequestReview(input: {event: APPROVE}) { id } b: mergePullRequest(input: {pullRequestId: "x"}) { id } }'`)).toBe(true)
 })
 
 test('a program from a variable is asked about plainly, wherever the shell runs it', () => {
@@ -202,6 +208,8 @@ test('a function that only prints passes with any words, and one that can run th
     `bash -c 'g(){ grep "$1" f; }; g "firebase deploy"'`,
     'g(){ local p="$1"; grep -n "$p" f; }; g vercel',
     'g(){ grep "$@"; }; g -rn vercel docs',
+    // A script by its own name is no shell that runs what it reads.
+    "t(){ bash scripts/check.sh \"$1\"; }; t a; git commit -F - <<'E'\nvercel and psql are named here\nE",
   ]) expect(asks(command), command).toBe(false)
   for (const command of [
     'r(){ "$@"; }; r firebase deploy',
@@ -234,8 +242,17 @@ test('a function that only prints passes with any words, and one that can run th
     "r(){ sh; }; cat <<'E' | r\nfirebase deploy\nE",
     'r(){ sh; }; { echo vercel --prod; ls; } | r',
     'r(){ sh; }; echo vercel --prod | (r)',
+    'r(){ sh; }; echo vercel --prod | { true; r; }',
+    'r(){ sh; }; echo vercel --prod | if true; then r; fi',
+    'r(){ sh; }; r < <(echo vercel --prod)',
+    `r(){ sh; }; echo 'firebase deploy' > f; r < f`,
+    `r(){ sh; }; for w in 'vercel --prod'; do printenv w; done | r`,
+    `r(){ sh "$1"; }; echo 'firebase deploy' > f; r f`,
     'r(){ for p in "$@"; do PAGER=$p git log; done; }; r vercel',
     `r(){ [[ "$1" -eq 1 ]]; }; r 'a[$(firebase deploy)]'`,
+    `r(){ [ "$1$2" -eq 1 ]; }; r 'a[$' '(firebase deploy)]'`,
+    `r(){ echo $(( $1 )); }; r 'a[$(firebase deploy)]'`,
+    `r(){ echo "\${a[$1$2]}"; }; r 'a[$' '(firebase deploy)]'`,
     // Beside anything that isn't printing, nothing is excused; past `sudo` or a path it is no function.
     'g(){ grep "$1" f; }; g vercel; npm run deploy',
     'g(){ echo "$1"; }; sudo g vercel',
@@ -1057,6 +1074,9 @@ test('an MCP tool: a file saved to a drive is no push, and SQL, commands and del
   expect(kind('mcp__github__approve_pull_request', { owner: 'o', repo: 'r' })).toEqual(['Pushes to main'])
   expect(kind('mcp__github__pull_request_review_write', { method: 'create', event: 'COMMENT', owner: 'o', repo: 'r' })).toEqual([])
   expect(kind('mcp__expenses__approve_report', { id: 1 })).toEqual([])
+  // A tool that approves and merges merges: that is asked by the target's name.
+  expect(judge('mcp__github__approve_and_merge_pull_request', { owner: 'o', repo: 'r' })[0]?.isMinor).toBe(false)
+  expect(judge('mcp__gitlab__approve_merge_request', { id: 1 })[0]?.isMinor).toBe(true)
   for (const [tool, input] of [
     ['mcp__postgres__query', { sql: 'ALTER TABLE users DROP COLUMN email' }], ['mcp__neon__run_sql', { sql: 'DROP TABLE users' }], ['mcp__neon__run_sql_transaction', { sqlStatements: ['DROP TABLE users'] }],
     ['mcp__supabase__execute_sql', { query: 'DROP TABLE users' }],

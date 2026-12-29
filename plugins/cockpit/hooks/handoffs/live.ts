@@ -22,10 +22,12 @@ const said = atom({ plugin: 'cockpit', key: 'handoffsSaid' } as const, null)
 const isOlderShown = atom({ plugin: 'cockpit', key: 'handoffsShowsOlder' } as const, false)
 
 const PACE_MS = 4000
+// For the home page's line, which only counts them.
+const HOME_PACE_MS = 20_000
 
 type Timer = ReturnType<EngineInterface['clock']['every']>
 // Started over at a reload.
-const live: { ticker?: Timer | undefined; looking?: Promise<void> | undefined; isOn: boolean; starting: Set<string> } = { isOn: false, starting: new Set() }
+const live: { ticker?: Timer | undefined; pace?: number; looking?: Promise<void> | undefined; isOn: boolean; starting: Set<string> } = { isOn: false, starting: new Set() }
 
 /** Set by registerHandoffs: switched off, nothing is read for the home page either. */
 export function turnOn() {
@@ -92,14 +94,18 @@ async function lookOnce($: EngineInterface) {
   if (JSON.stringify(await read($, board)) !== JSON.stringify(next)) await update($, board, () => next)
 }
 
-/** Drawing the tab starts the looking; the first look after it hides ends it. */
-export function ensureLooking($: EngineInterface) {
-  if (!live.ticker) afterDrawing($, () => tick($))
+/** Drawing the tab or the home page starts the looking; the first look after both are hidden ends it. */
+export function ensureLooking($: EngineInterface, pace = PACE_MS) {
+  if (!live.ticker || live.pace !== pace) afterDrawing($, () => tick($))
 }
 
 async function tick($: EngineInterface) {
-  if (!(await isTabShown($, 'handoffs').catch(() => false))) return stopLooking()
-  live.ticker ??= $.clock.every(PACE_MS, () => void tick($))
+  const isShown = (tab: 'handoffs' | 'home') => isTabShown($, tab).catch(() => false)
+  const pace = (await isShown('handoffs')) ? PACE_MS : (await isShown('home')) ? HOME_PACE_MS : undefined
+  if (pace !== live.pace) stopLooking()
+  if (pace === undefined) return
+  live.pace = pace
+  live.ticker ??= $.clock.every(pace, () => void tick($))
   // A look that fails leaves what stood; the next one tries again.
   await look($).catch(() => undefined)
 }
@@ -107,6 +113,7 @@ async function tick($: EngineInterface) {
 export function stopLooking() {
   live.ticker?.cancel()
   live.ticker = undefined
+  live.pace = undefined
 }
 
 /** For the home page, after a turn: Claude may have written a note. */
@@ -114,11 +121,11 @@ export function freshenHandoffs($: EngineInterface) {
   if (live.isOn) afterDrawing($, () => look($))
 }
 
-/** The handoffs in a few words, for the home page. */
+/** The handoffs in a few words, for the home page. Another session may finish one at any time, so they are looked at again while the page is shown. */
 export async function handoffsGlance($: EngineInterface): Promise<Glance | undefined> {
   if (!live.isOn) return undefined
   const b = await read($, board)
-  if (b === null) freshenHandoffs($)
+  ensureLooking($, HOME_PACE_MS)
   const open = b ? groupsOf(b.list, await $.clock.now()).open.length : 0
   return open ? { text: `${open} open`, look: 'idle' } : undefined
 }
