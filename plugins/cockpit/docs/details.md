@@ -8,8 +8,9 @@ rest.
 The gate reads each command and tool call before it runs. One that would deploy,
 migrate a database, push to main or publish waits for your answer in Claude
 Code's own prompt, in auto mode too. When its target is production, or can't be
-known, the cockpit asks first: "Stop" is the first choice, and the one to go on
-names the target. The gate itself never allows anything.
+known, the cockpit asks first, by the target's name: Yes, No or Chat about it.
+After a Yes, Claude Code's own prompt follows. The gate itself never allows
+anything.
 A call nobody can be asked about, such as one from a background agent, is
 refused.
 

@@ -231,11 +231,12 @@ Each stage says what it is for, then what building it decided.
    are public by design).
 
    *Decided:* the gate never answers "allow". When the target is production, or
-   isn't known, the cockpit asks before Claude Code's own prompt does. The person
-   picks the option that names the target; typing the name was a chore at every
-   merge, and with Stop first a stray Enter stops the call anyway. A call nobody
-   can be asked about is refused. A task (`npm run …`, `make …`) or a shell
-   script is judged by what it runs, a script in another language by its name.
+   isn't known, the cockpit asks before Claude Code's own prompt does, by the
+   target's name: Yes, No or Chat about it. Typing the name, or going down to the
+   choice that held it, was a chore at every merge. Yes stands first, and a stray
+   Enter there still meets Claude Code's own prompt. A call nobody can be asked
+   about is refused. A task (`npm run …`, `make …`) or a shell script is judged by
+   what it runs, a script in another language by its name.
    Text the gate can't follow is asked about only when it names an act: a gate
    that stops ordinary commands gets turned off. A gate that breaks denies; a
    redactor that breaks hides the whole output. The redactor doesn't screen what

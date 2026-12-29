@@ -146,9 +146,6 @@ export function bothEnds(text: string, most: number): string {
   return `${t.slice(0, most - 1 - tail)}…${t.slice(-tail)}`
 }
 
-/** The option that lets a hard call go on. It names the target, else what the call does: `Go on: kiosk-prod`. */
-export const goOn = (j: Judged): string => `Go on: ${bothEnds(j.target.key ?? j.target.name ?? j.finding.word, 60)}`
-
 /** The question of the production step: what the call does, and why it's asked. */
 export function questionOf(j: Judged): string {
   const why = j.target.safety === 'unknown' ? "The cockpit couldn't tell where this lands." : 'This looks like production.'

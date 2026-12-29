@@ -73,7 +73,7 @@ function world(on: On, w: World = {}) {
     seen.headers.push(questions[0]!.header)
     seen.options.push(questions[0]!.options.map(o => o.label))
     if (w.answer === 'dismiss') return { deny: 'dismissed' }
-    const go = questions[0]!.options.at(-1)!.label
+    const go = questions[0]!.options[0]!.label
     const reply = w.onAsk ? w.onAsk(questions[0]!.question, go) : Promise.resolve(w.answer ?? go)
     return reply.then(answer => ({ result: { answers: { [questions[0]!.question]: answer } }, text: 'answered' }) as never)
   })
@@ -163,8 +163,9 @@ test('a target that cannot be worked out is asked about as hard, and the reason 
   expect(firebase.reason).toMatch(/a Firebase project the cockpit couldn't work out \(no -P or --project, and no \.firebaserc in repo, so treated as production\)/)
   const migration = await check($, 'alembic upgrade head')
   expect(migration.reason).toMatch(/on the database at a host the cockpit couldn't work out/)
-  // Each was the production step first, with the word for what it does.
-  expect(seen.options.map(o => o.at(-1))).toEqual(['Go on: deploy', 'Go on: deploy', 'Go on: migrate'])
+  // Each was the production step first, in words that say what it does and that the place isn't known.
+  expect(seen.questions.map(q => q.split(' ')[0])).toEqual(['Deploys', 'Deploys', 'Runs'])
+  for (const question of seen.questions) expect(question).toMatch(/The cockpit couldn't tell where this lands\. Go on\?$/)
 })
 
 // ── pushes, as git says ──
@@ -222,25 +223,25 @@ test('production is asked twice: the cockpit asks, then the engine asks as usual
   const answer = await check($, 'firebase deploy -P kiosk-prod')
   expect(answer.decision).toBe('ask')
   expect(seen.questions).toEqual(['Deploys to Firebase project kiosk-prod (production). This looks like production. Go on?'])
-  // Stop is where the dialog opens, so a stray Enter lets nothing through.
-  expect(seen.options).toEqual([['Stop', 'Stop and say why', 'Go on: kiosk-prod']])
+  // The usual answer is where the dialog opens; a stray Enter still meets the engine's own ask.
+  expect(seen.options).toEqual([['Yes', 'No', 'Chat about it']])
   expect(seen.headers).toEqual(['Production'])
 })
 
-test('only the option that names the target goes on; anything else denies', async ($, on) => {
+test('only Yes goes on; anything else denies', async ($, on) => {
   const person = { answer: '' }
   world(on, { onAsk: async () => person.answer })
   const decide = async (answer: string) => {
     person.answer = answer
     return check($, 'firebase deploy -P kiosk-prod')
   }
-  expect((await decide('Go on: kiosk-prod')).decision).toBe('ask')
-  expect(await decide('Go on: kiosk-staging')).toMatchObject({ decision: 'deny' })
+  for (const yes of ['Yes', 'yes', ' YES ']) expect((await decide(yes)).decision, yes).toBe('ask')
+  for (const other of ['yes, but on staging', 'y', 'Yes, No']) expect((await decide(other)).decision, other).toBe('deny')
   expect(await decide('')).toMatchObject({ decision: 'deny' })
   // What the person writes instead reaches Claude.
   expect(await decide('use staging')).toMatchObject({ decision: 'deny', reason: expect.stringMatching(/The person answered "use staging" at the cockpit's check, so nothing ran$/) })
-  expect(await decide('Stop')).toMatchObject({ decision: 'deny', reason: expect.stringMatching(/stopped it at the cockpit's check, so nothing ran$/) })
-  expect(await decide('Stop and say why')).toMatchObject({ decision: 'deny', reason: expect.stringMatching(/wants to know more: say what this would change, and where, before trying again$/) })
+  expect(await decide('No')).toMatchObject({ decision: 'deny', reason: expect.stringMatching(/stopped it at the cockpit's check, so nothing ran$/) })
+  expect(await decide('Chat about it')).toMatchObject({ decision: 'deny', reason: expect.stringMatching(/wants to talk about it first, so nothing ran: say what this would change, and where, and wait for their answer before trying again$/) })
 })
 
 test('a step dismissed, or nobody to ask, is a deny with a reason', async ($, on) => {
@@ -270,7 +271,7 @@ test('two production targets are asked about one after the other', async ($, on)
   const seen = world(on)
   const answer = await check($, 'npm publish && git push origin main')
   expect(answer.decision).toBe('ask')
-  expect(seen.options.map(o => o.at(-1))).toEqual(['Go on: @kiosk/sdk', 'Go on: kiosk'])
+  expect(seen.questions).toEqual([expect.stringMatching(/^Publishes @kiosk\/sdk/), expect.stringMatching(/^Pushes to main .*kiosk/)])
   expect(answer.reason).toMatch(/The person chose to go on at the cockpit's check$/)
 })
 
@@ -455,7 +456,7 @@ test('the production step draws what it is for, on every surface, and only for i
     expect(await other.drawn()).toMatchObject({ type: 'engine' })
     await other.unmount()
   }
-  step.answer!('Go on: kiosk-prod')
+  step.answer!('Yes')
   expect((await pending).decision).toBe('ask')
   // Once answered, the step draws nothing more.
   const after = await $.ui.mount({ ...site(step.question!), surface: 'terminal' } as never)
@@ -491,10 +492,6 @@ test('the production step fits its rows with the longest names it shows', async 
   step.isHeld = false
   step.answer(step.go)
   expect((await pending).decision).toBe('ask')
-  // The option keeps both ends of a long name, where names differ.
-  const longer = `kiosk-${'analytics-'.repeat(9)}prod`
-  expect((await check($, `firebase deploy -P ${longer}`)).decision).toBe('ask')
-  expect(step.go).toMatch(/^Go on: kiosk-analytics-.*….*-analytics-prod$/)
 })
 
 // ── found by the blind cases (tmp/cases/gate-commands): each once wrong ──

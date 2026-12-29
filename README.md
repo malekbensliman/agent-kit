@@ -81,12 +81,13 @@ drawn in the answer.
 
 ## It asks first
 
-![The human gate stops "make deploy", which goes to production, with Stop as the first choice](plugins/cockpit/docs/pictures/gate.png)
+![The human gate stops "make deploy", which goes to production, and asks before it goes on](plugins/cockpit/docs/pictures/gate.png)
 
 *Claude was asked to run `make deploy`. The cockpit looked inside the Makefile, saw that it goes to
 production, and stopped.*
 
-It works in auto mode too. "Stop" comes first, so a stray Enter lets nothing through.
+It works in auto mode too. What looks like production is asked about twice: here, then in
+Claude Code's own prompt.
 
 It also hides the passwords and keys it recognizes in what tools print, before Claude reads them.
 
