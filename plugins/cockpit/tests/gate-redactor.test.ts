@@ -1015,6 +1015,8 @@ test('a cookie that signs somebody in is hidden, and the others beside it stay',
     [`{ name: 'Cookie', value: 'sid=${S}' }`, `{ name: 'Cookie', value: 'sid=${V}' }`],
     [`{"value": "visitor=${S}", "name": "Set-Cookie"}`, `{"value": "visitor=${V}", "name": "Set-Cookie"}`],
     [`{\n  'value': 'sid=${S}',\n  'name': 'cookie'\n}`, `{\n  'value': 'sid=${V}',\n  'name': 'cookie'\n}`],
+    [`Cookie: prefs={"cookie":1}; sid=${S}`, `Cookie: prefs={"cookie":1}; sid=${V}`],
+    [`Cookie: consent={"cookie":true,"x":1}; sid=${S}`, `Cookie: consent={"cookie":true,"x":1}; sid=${V}`],
     // Several headers on one line, and a file called `cookie` before one: none is passed over.
     [`[{"value":"a=1","name":"Set-Cookie"},{"value":"visitor=${S}; Path=/","name":"Set-Cookie"}]`, `[{"value":"a=1","name":"Set-Cookie"},{"value":"visitor=${V}; Path=/","name":"Set-Cookie"}]`],
     [`[{"cookie":"a=1 b"},{"cookie":"visitor=${S}; b=2"}]`, `[{"cookie":"a=1 b"},{"cookie":"visitor=${V}; b=2"}]`],
@@ -1054,7 +1056,7 @@ test('a cookie that signs somebody in is hidden, and the others beside it stay',
   expect(hitsInWords(redactText(`Cookie: sid=${S}; csrf=${S}`).hits)).toBe('the values of sid and csrf')
 })
 
-for (const unit of ['cookie:', 'cookie: a=', 'cookie:a=b;', 'cookie: "a=1", ', 'cookie: [ ', 'Set-Cookie: expires=Wed, ', 'cookie: a=b c', 'cookie: a=b c;', 'cookie: a=b,', '"cookie", ', 'cookie value: "a', '"value": "a=b", "name": "cookie", ', 'cookie: a b=;', 'cookie:a;', 'cookie:a=b c;', 'a:cookie:']) {
+for (const unit of ['cookie:', 'cookie: a=', 'cookie:a=b;', 'cookie: "a=1", ', 'cookie: [ ', 'Set-Cookie: expires=Wed, ', 'cookie: a=b c', 'cookie: a=b c;', 'cookie: a=b,', '"cookie", ', 'cookie value: "a', '"value": "a=b", "name": "cookie", ', 'cookie: a b=;', 'cookie:a;', 'cookie:a=b c;', 'a:cookie:', 'cookie:a={"cookie":1}; ']) {
   test(`cookies are read in even time: ${JSON.stringify(unit)}`, { timeoutMs: 60_000 }, () => {
     const { isEven, said } = growsEvenly(repeated(unit), 32_000)
     expect(isEven, said).toBe(true)

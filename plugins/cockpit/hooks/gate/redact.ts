@@ -499,10 +499,12 @@ function cookiePairs(text: string, headers: readonly { at: number; from: number 
     return headers[h]?.at ?? Infinity
   }
   let read = -1
+  // To the end of a line that holds a real header, the word `cookie` inside a value stops nothing: `prefs={"cookie":1}; sid=…`.
+  let headerLine = -1
   for (const { at, from } of headers) {
     if (at < read) continue
     read = from
-    let isHeader = /^(?:;|[^;\n(){}]{1,256}=(?![=>]))/.test(text.slice(read, read + 260))
+    let isHeader = from <= headerLine || /^(?:;|[^;\n(){}]{1,256}=(?![=>]))/.test(text.slice(read, read + 260))
     while (read < headerFrom(read)) {
       COOKIE_PAIR.lastIndex = read
       const pair = COOKIE_PAIR.exec(text)
@@ -529,6 +531,10 @@ function cookiePairs(text: string, headers: readonly { at: number; from: number 
       if (semicolon < 0 || (nl >= 0 && semicolon > nl) || semicolon > headerFrom(read)) break
       read = semicolon + 1
       while (text[read] === ' ' || text[read] === '\t') read++
+    }
+    if (isHeader) {
+      const nl = lineEndFrom(read)
+      headerLine = nl < 0 ? text.length : nl
     }
   }
 }
