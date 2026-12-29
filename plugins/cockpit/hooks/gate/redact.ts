@@ -1486,7 +1486,7 @@ const isSecretTitle = (title: string) => isSecretName(title) && (!title.includes
 const NO_CELL_SECRET = /^(?:.*(?:\*{3}|•{3}|\.{3}|…).*|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:sha|md|[HREP]S|AES|aes|utf|UTF|SHA|MD)-?\d+|\d{4}-\d\d-\d\d.*|#[0-9A-Fa-f]{3,8})$/
 
 type Cell = { start: number; text: string }
-type Head = { cells: Cell[]; lineStart: number; isBarred: boolean; isTitled: boolean; isNumbered: boolean; isRuled: boolean }
+type Head = { cells: Cell[]; lineStart: number; isBarred: boolean; isTitled: boolean; isNumbered: boolean; isRuled: boolean; hasSecrets: boolean }
 
 /** The cells of a line, empty ones too, without what a border leaves outside it at both ends. */
 function cellsOf(text: string, from: number, to: number): { cells: Cell[]; isBarred: boolean } {
@@ -1573,9 +1573,13 @@ function tables(text: string, out: Span[]) {
       continue
     }
     const isTitled = own.every(c => !c.text || (TITLE.test(c.text) && !c.text.split(' ').some(isMadeWord)))
-    const asHead: Head = { cells: own, lineStart, isBarred, isTitled, isNumbered: number !== null, isRuled: false }
+    // Whether it has a column of secrets is asked once, and not again for every row below a wide one.
+    const asHead = (): Head => ({
+      cells: own, lineStart, isBarred, isTitled, isNumbered: number !== null, isRuled: false,
+      hasSecrets: isTitled && own.some(c => VALUE_TITLE.test(c.text) || isSecretTitle(c.text)),
+    })
     if (!head || head.isBarred !== isBarred) {
-      head = asHead
+      head = asHead()
       hidden = -1
       if (isTitled) continue
     }
@@ -1621,11 +1625,11 @@ function tables(text: string, out: Span[]) {
     }
     // Words with wide gaps can stand right above a table that has no border. A row is its header all the same when
     // it says so, or when a line is drawn below it; but not a row that held a secret. A table can close with a line,
-    // or draw one below every row: under a header that has its line, only a column of secrets starts the next table.
+    // or draw one below every row: a header that has its line and a column of secrets is kept.
     if (hidden >= 0 || !isTitled || isBarred) continue
     const hasValues = own.some(c => VALUE_TITLE.test(c.text))
-    const saysSo = hasValues && (own.some(c => NAME_TITLE.test(c.text)) || !above.cells.some(c => VALUE_TITLE.test(c.text) || isSecretTitle(c.text)))
-    if (saysSo || (isRuleBelow(next) && (!above.isRuled || own.slice(1).some(c => isSecretTitle(c.text))))) head = asHead
+    const saysSo = hasValues && (!above.hasSecrets || own.some(c => NAME_TITLE.test(c.text)))
+    if (saysSo || (!(above.isRuled && above.hasSecrets) && isRuleBelow(next))) head = asHead()
   }
 }
 
