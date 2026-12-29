@@ -1015,6 +1015,11 @@ test('a cookie that signs somebody in is hidden, and the others beside it stay',
     [`{ name: 'Cookie', value: 'sid=${S}' }`, `{ name: 'Cookie', value: 'sid=${V}' }`],
     [`{"value": "visitor=${S}", "name": "Set-Cookie"}`, `{"value": "visitor=${V}", "name": "Set-Cookie"}`],
     [`{\n  'value': 'sid=${S}',\n  'name': 'cookie'\n}`, `{\n  'value': 'sid=${V}',\n  'name': 'cookie'\n}`],
+    // Several headers on one line, and a file called `cookie` before one: none is passed over.
+    [`[{"value":"a=1","name":"Set-Cookie"},{"value":"visitor=${S}; Path=/","name":"Set-Cookie"}]`, `[{"value":"a=1","name":"Set-Cookie"},{"value":"visitor=${V}; Path=/","name":"Set-Cookie"}]`],
+    [`[{"cookie":"a=1 b"},{"cookie":"visitor=${S}; b=2"}]`, `[{"cookie":"a=1 b"},{"cookie":"visitor=${V}; b=2"}]`],
+    [`tmp/cookie:12:Cookie: sid=${S}; b=2`, `tmp/cookie:12:Cookie: sid=${V}; b=2`],
+    ['Cookie: session:web=48213377; a:b=1', `Cookie: session:web=${V}; a:b=1`],
     // A name with a colon or a slash in it, and a value with a comma.
     [`Cookie: a0:session=${S}; sid=${S}`, `Cookie: a0:session=${V}; sid=${V}`],
     [`Cookie: theme=dark; user/x=${S}`, `Cookie: theme=dark; user/x=${V}`],
@@ -1042,14 +1047,14 @@ test('a cookie that signs somebody in is hidden, and the others beside it stay',
     'Vary: Cookie, Accept-Encoding',
     'c={cookie:a=b.d};if(sessionValue===normalizedCandidate)break;(auth=auth?encodeURIComponent(auth):q)',
     `{"vary": ["Cookie", "Accept"]}`,
-    'function({cookie:t,token:n=defaultFromSomewhere}){}',
+    'function({cookie:t,auth:n=defaultFromSomewhere}){}',
     "app.use(session({ cookie: { maxAge: 1 } })); const sid = 'x'",
     'Cookie: the header a browser sends back, to keep a session',
   ])
   expect(hitsInWords(redactText(`Cookie: sid=${S}; csrf=${S}`).hits)).toBe('the values of sid and csrf')
 })
 
-for (const unit of ['cookie:', 'cookie: a=', 'cookie:a=b;', 'cookie: "a=1", ', 'cookie: [ ', 'Set-Cookie: expires=Wed, ', 'cookie: a=b c', 'cookie: a=b c;', 'cookie: a=b,', '"cookie", ', 'cookie value: "a', '"value": "a=b", "name": "cookie", ', 'cookie: a b=;']) {
+for (const unit of ['cookie:', 'cookie: a=', 'cookie:a=b;', 'cookie: "a=1", ', 'cookie: [ ', 'Set-Cookie: expires=Wed, ', 'cookie: a=b c', 'cookie: a=b c;', 'cookie: a=b,', '"cookie", ', 'cookie value: "a', '"value": "a=b", "name": "cookie", ', 'cookie: a b=;', 'cookie:a;', 'cookie:a=b c;', 'a:cookie:']) {
   test(`cookies are read in even time: ${JSON.stringify(unit)}`, { timeoutMs: 60_000 }, () => {
     const { isEven, said } = growsEvenly(repeated(unit), 32_000)
     expect(isEven, said).toBe(true)

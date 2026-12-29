@@ -479,24 +479,39 @@ function isCookieSecret(name: string, value: string): boolean {
   if (value.length > 4096) return true
   // What a template or a shell fills in is no value, cut off at a quote too: `sid=${jar["sid"]}`.
   if (!isSecretValue(value) || /^(?:[$#]?[({]|%[({sd]|<)/.test(value)) return false
-  // After a colon, as SAP's and minified code's `token:n=…` have one, the last part is the name.
+  // The last part of a name with colons names it; one before it counts under a digit only: `session:web=48213377`,
+  // but not a default in minified code (`token:n=defaultFromSomewhere`).
   if (SIGNS_IN.test(name.slice(name.lastIndexOf(':') + 1))) return value.length >= 16 || /\d/.test(value) || (/[a-z]/.test(value) && /[A-Z]/.test(value))
+  if (SIGNS_IN.test(name) && /\d/.test(value)) return true
   return value.split(',').some(part => isMadeWord(part) || /[A-Za-z0-9]{24,}/.test(part))
 }
 
-/** Reads cookies from a place to the end of their header, and says where that is. */
-function cookieReader(text: string, out: Span[]) {
+/**
+ * Reads the cookies of every header of a text, each from its place on. A header's reading ends where the next
+ * one starts, so no odd cookie hides the header after it; a header's name inside a value starts none.
+ */
+function cookiePairs(text: string, headers: readonly { at: number; from: number }[], out: Span[]) {
   const nextSemicolon = finder(text, ';')
   const lineEndFrom = finder(text, '\n')
-  return (from: number): number => {
-    let read = from
+  let h = 0
+  const headerFrom = (at: number) => {
+    while (h < headers.length && headers[h]!.at < at) h++
+    return headers[h]?.at ?? Infinity
+  }
+  let read = -1
+  for (const { at, from } of headers) {
+    if (at < read) continue
+    read = from
     let isHeader = /^(?:;|[^;\n(){}]{1,256}=(?![=>]))/.test(text.slice(read, read + 260))
-    for (;;) {
+    while (read < headerFrom(read)) {
       COOKIE_PAIR.lastIndex = read
       const pair = COOKIE_PAIR.exec(text)
       if (pair) {
-        read = pair.index + pair[0].length
         const [, name, value] = pair
+        const end = pair.index + pair[0].length
+        // A name that runs into the next header is a place in a file: `tmp/cookie:12:Cookie: a=…`.
+        if (value === undefined && end > headerFrom(read)) break
+        read = end
         if (value !== undefined) isHeader = true
         if (name && value && !COOKIE_ATTRIBUTE.test(name) && isCookieSecret(name, value)) {
           out.push({ start: read - value.length, end: read, text: masked('value'), hit: { kind: 'cookie', name }, rank: 3 })
@@ -511,7 +526,7 @@ function cookieReader(text: string, out: Span[]) {
       // A cookie written against the rules (`name=John Smith`, `prefs={"a":1}`) hides none of those after it.
       const semicolon = isHeader ? nextSemicolon(read) : -1
       const nl = lineEndFrom(read)
-      if (semicolon < 0 || (nl >= 0 && semicolon > nl)) return read
+      if (semicolon < 0 || (nl >= 0 && semicolon > nl) || semicolon > headerFrom(read)) break
       read = semicolon + 1
       while (text[read] === ' ' || text[read] === '\t') read++
     }
@@ -520,18 +535,19 @@ function cookieReader(text: string, out: Span[]) {
 
 function cookies(text: string, out: Span[]) {
   if (!/cookie/i.test(text)) return
-  const readCookies = cookieReader(text, out)
-  // Where the last header was read to: `cookie:` inside a value starts nothing new.
-  let read = -1
-  for (const m of text.matchAll(COOKIE_HEADER)) if (m.index >= read) read = readCookies(m.index + m[0].length)
+  cookiePairs(text, [...text.matchAll(COOKIE_HEADER)].map(m => ({ at: m.index, from: m.index + m[0].length })), out)
   const quoteAt = quoteReader(text)
-  const readValue = cookieReader(text, out)
-  read = -1
+  let read = 0
   for (const m of text.matchAll(VALUE_KEY)) {
     const quoted = m.index >= read ? quoteAt(m.index + m[0].length) : undefined
     if (!quoted) continue
     COOKIE_NAME_AFTER.lastIndex = quoted.close + 1
-    if (COOKIE_NAME_AFTER.test(text)) read = readValue(quoted.start)
+    if (!COOKIE_NAME_AFTER.test(text)) continue
+    // What stands between the quotes and no more: the next header may follow on the same line.
+    const inside: Span[] = []
+    cookiePairs(text.slice(quoted.start, quoted.end), [{ at: -1, from: 0 }], inside)
+    for (const span of inside) out.push({ ...span, start: span.start + quoted.start, end: span.end + quoted.start })
+    read = quoted.close + 1
   }
 }
 
