@@ -103,6 +103,8 @@ export type Calls = {
   data: Data[]
   /** Words read as data: `for` lists, `case` patterns, tests, function names. */
   lists: string[]
+  /** The functions it defines, by name: a call of one runs its body, whatever program has that name. */
+  functions: string[]
   /** The values variables are set to, which run nothing where they are set. */
   values: string[]
   /** Files its redirects name. */
@@ -448,6 +450,7 @@ export function readCalls(command: string, isPowerShell = false): Calls {
   const calls: Call[] = []
   const comments: string[] = []
   const lists: string[] = []
+  const functions: string[] = []
   const values: string[] = []
   const wrappers: string[] = []
   const files: string[] = []
@@ -476,6 +479,7 @@ export function readCalls(command: string, isPowerShell = false): Calls {
     isUnsure ||= script.isUnsure
     comments.push(...script.comments)
     lists.push(...script.lists)
+    functions.push(...script.functions)
     const stack: State[] = []
     let state: State = { ...start, env: { ...start.env } }
     for (const item of script.items) {
@@ -1272,7 +1276,7 @@ export function readCalls(command: string, isPowerShell = false): Calls {
     const isRun = h.files.some(file => ran.has(file))
     if (!isPiped && !isRun && (h.isQuoted || !/\$\(|`/.test(h.text))) data.push({ text: h.text })
   }
-  return { calls, isUnsure, comments, data, code, lists, values, files, wrappers, blind, fetched }
+  return { calls, isUnsure, comments, data, code, lists, functions, values, files, wrappers, blind, fetched }
 }
 
 /**

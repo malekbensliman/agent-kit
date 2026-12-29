@@ -188,6 +188,36 @@ test('the same words where nothing runs them pass', () => {
   expect(ONLY_SHOWS.filter(asks)).toEqual([])
 })
 
+test('a function that only prints passes with any words, and one that can run them asks', () => {
+  for (const command of [
+    `g(){ grep -n "$1" "\${@:2}"; }; g 'vercel' docs`,
+    `f() { rg "$@"; }\nf "git push" hooks\nf vercel`,
+    `function s { grep -rn "$1" . | head -5; }; s "npm publish"`,
+    `g(){ grep "$1" f; }; for w in vercel "npm publish"; do g "$w"; done`,
+    `bash -c 'g(){ grep "$1" f; }; g "firebase deploy"'`,
+  ]) expect(asks(command), command).toBe(false)
+  for (const command of [
+    'r(){ "$@"; }; r firebase deploy',
+    `r(){ eval "$1"; }; r 'firebase deploy'`,
+    `r(){ grep "$1" f | sh; }; r 'firebase deploy'`,
+    `r(){ echo "$1"; }; r 'firebase deploy' | sh`,
+    `r(){ echo "$1"; }; $(r 'firebase deploy')`,
+    'r(){ grep "$1" f; "$@"; }; r firebase deploy',
+    // Defined twice, the last one counts; and a function goes before the program whose name it has.
+    'g(){ grep x "$1"; }; g(){ "$@"; }; g firebase deploy',
+    'grep(){ "$@"; }; grep firebase deploy',
+    'cat(){ bash "$1"; }; cat deploy.sh',
+    // Programs that print, unless their words say otherwise.
+    'r(){ find "$@"; }; r . -exec vercel --prod \\;',
+    `r(){ awk "$1" f; }; r 'BEGIN{system("firebase deploy")}'`,
+    'r(){ rg "$@"; }; r --pre vercel x',
+    // Beside anything that isn't printing, nothing is excused; past `sudo` or a path it is no function.
+    'g(){ grep "$1" f; }; g vercel; npm run deploy',
+    'g(){ echo "$1"; }; sudo g vercel',
+    'g(){ echo "$1"; }; ./g vercel',
+  ]) expect(asks(command), command).toBe(true)
+})
+
 test('what the reader follows is named for what it is, not as text it could not read', () => {
   const kinds = (command: string) => bash(command).map(f => f.kind)
   expect(kinds("echo 'firebase deploy' | cat | sh")).toEqual(['Firebase'])
