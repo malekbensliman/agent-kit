@@ -1347,3 +1347,67 @@ for (const unit of ['a/', 'a/a:', 'password: it was a ', 'password: `a b` ', '`p
     expect(isEven, said).toBe(true)
   })
 }
+
+test('a password behind sshpass -p and redis-cli -a is hidden, alone', () => {
+  goes([
+    [`sshpass -p ${S} ssh me@host`, `sshpass -p ${P} ssh me@host`],
+    [`sshpass -v -p${S} ssh -p 2222 me@host`, `sshpass -v -p${P} ssh -p 2222 me@host`],
+    [`sshpass -P 'Pass:' -p 'two words 9' scp a b`, `sshpass -P 'Pass:' -p '${P}' scp a b`],
+    ['sshpass -p hunter ssh me@host', `sshpass -p ${P} ssh me@host`],
+    [`{"command": "sshpass -p \\"${S}\\" ssh h"}`, `{"command": "sshpass -p \\"${P}\\" ssh h"}`],
+    [`["sshpass", "-p", "${S}", "ssh", "h"]`, `["sshpass", "-p", "${P}", "ssh", "h"]`],
+    [`redis-cli -h db.acme.com -p 6380 -a ${S} ping`, `redis-cli -h db.acme.com -p 6380 -a ${P} ping`],
+    [`(valkey-cli -a "${S}" info; redis-cli -a ${S}; date)`, `(valkey-cli -a "${P}" info; redis-cli -a ${P}; date)`],
+    [`test: ['CMD','redis-cli','-a','${S}','ping']`, `test: ['CMD','redis-cli','-a','${P}','ping']`],
+    [`redis-cli -a ${S.repeat(400)} ping`, `redis-cli -a ${P} ping`],
+    [`keydb-cli -a ${S}`, `keydb-cli -a ${P}`],
+    // Over several lines, in a list inside a JSON string, and with a prompt of two words.
+    [`redis-cli -h db \\\n  -a ${S} ping`, `redis-cli -h db \\\n  -a ${P} ping`],
+    [`sshpass \\\n  -p ${S} \\\n  ssh h`, `sshpass \\\n  -p ${P} \\\n  ssh h`],
+    [`[\n  "redis-cli",\n  "-a",\n  "${S}"\n]`, `[\n  "redis-cli",\n  "-a",\n  "${P}"\n]`],
+    [` 2→  "redis-cli",\n 3→  "-a",\n 4→  "${S}"`, ` 2→  "redis-cli",\n 3→  "-a",\n 4→  "${P}"`],
+    [`"[\\"redis-cli\\", \\"-a\\", \\"${S}\\"]"`, `"[\\"redis-cli\\", \\"-a\\", \\"${P}\\"]"`],
+    [`["sshpass", "-P", "Enter it:", "-p", "${S}", "ssh"]`, `["sshpass", "-P", "Enter it:", "-p", "${P}", "ssh"]`],
+    [`sshpass -P "Enter it:" -p ${S} ssh h`, `sshpass -P "Enter it:" -p ${P} ssh h`],
+    // The command's own words make no sentence of a password.
+    ['redis-cli -a foobared set a 1', `redis-cli -a ${P} set a 1`],
+    ['redis-cli -a foobared get the key', `redis-cli -a ${P} get the key`],
+  ])
+  stays([
+    // ssh's own -p is a port, and grep's and ls's -a are no password.
+    'sshpass -e ssh -p 2222 me@host',
+    'sshpass -f pw.txt ssh -p 2222 me@host',
+    'redis-cli ping | grep -a foobar9',
+    'redis-cli ping; ls -a /tmp/foo9',
+    // A value kept elsewhere, a manual's word, and code.
+    'sshpass -p "$PW" ssh h',
+    'sshpass -p $(cat f) ssh h',
+    'redis-cli -a "${REDIS_PASSWORD}" ping',
+    'sshpass -p VALUE ssh h',
+    'sshpass -p <password> ssh h',
+    '"sshpass -p " + password + " ssh"',
+    '["sshpass", "-p", password, "ssh"]',
+    // What is written about the option.
+    'sshpass -p shows the password to anyone who lists processes',
+    'use `sshpass -p`/`-e`',
+    "Warning: Using a password with '-a' or '-u' option on the command line interface may not be safe.",
+  ])
+})
+
+for (const unit of ['sshpass -p', 'sshpass -p "a ', 'sshpass -v -P a ', 'redis-cli -a "a ', 'redis-cli ', 'redis-cli -a a;', 'redis-cli \\\n', '"redis-cli",\n', 'sshpass -P "a']) {
+  test(`a password behind an option, read in even time: ${JSON.stringify(unit)}`, { timeoutMs: 60_000 }, () => {
+    const { isEven, said } = growsEvenly(repeated(unit), 32_000)
+    expect(isEven, said).toBe(true)
+  })
+}
+
+test("a quarter megabyte of blanks behind these programs is read well inside a hook's ten seconds", { timeoutMs: 60_000 }, () => {
+  for (const text of [`redis-cli${' '.repeat(250_000)}`, `redis-cli ${'\\\n'.repeat(125_000)}`, `sshpass${' '.repeat(250_000)}`]) {
+    const best = Math.min(...[0, 1, 2].map(() => {
+      const from = performance.now()
+      redactText(text)
+      return performance.now() - from
+    }))
+    expect(best, text.slice(0, 12)).toBeLessThan(2000)
+  }
+})
