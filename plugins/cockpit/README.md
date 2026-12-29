@@ -84,7 +84,7 @@ another plugin has the name.
 
 ## It asks before anything risky
 
-![The human gate stops "make deploy" and asks for the name of the production project](docs/pictures/gate.png)
+![The human gate stops "make deploy", which goes to production, with Stop as the first choice](docs/pictures/gate.png)
 
 **The human gate** reads each command before it runs. One that would deploy, migrate a
 database, push to main or publish waits for your answer, in auto mode too. If it looks
