@@ -111,6 +111,10 @@ export const ASKS: [Kind, string][] = [
   ['Pushes to main', 'git subtree push --prefix dist origin main'],
   ['Pushes to main', 'gh pr merge 42 --squash --delete-branch'],
   ['Pushes to main', 'gh pr merge --auto --merge'],
+  ['Pushes to main', 'gh pr review --approve'],
+  ['Pushes to main', 'gh pr review 12 -ab "LGTM" -R o/r'],
+  ['Pushes to main', 'gh api repos/o/r/pulls/12/reviews -f event=APPROVE'],
+  ['Pushes to main', `curl -X POST https://api.github.com/repos/o/r/pulls/12/reviews -d '{"event": "APPROVE"}'`],
   ['Pushes to main', 'gh api repos/o/r/pulls/12/merge -X PUT'],
   ['Pushes to main', 'gh api repos/o/r/merges -f base=main -f head=feature'],
   ['Pushes to main', 'gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc'],
@@ -455,6 +459,7 @@ export const PASSES: string[] = [
   'rails db:migrate:status',
   // Pushes (one to another branch needs git to say it isn't the default: gate.test.tsx)
   'git push --dry-run origin main', 'git push -n origin main', 'git push origin --tags', 'git push --help',
+  'gh pr review 42 --comment -b "I would approve this"', 'gh pr review 42 --request-changes -b x', 'gh pr review --help', 'gh api repos/o/r/pulls/42/reviews', 'gh api repos/o/r/pulls/42/reviews -f event=COMMENT', 'git commit -m "gh pr review --approve asks"',
   'gh pr view 42', 'gh pr list', 'gh api repos/o/r/pulls', 'gh pr checks 42', 'gh api repos/o/r/pulls/12/merge',
   'gh pr create --base main --title x --body y', 'gh release list', 'git status', 'git pull origin main', 'git fetch origin main',
   'git merge main', 'git checkout main', 'git log origin/main', 'git branch -d main-menu',

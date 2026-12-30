@@ -839,8 +839,27 @@ const SPECIAL: Record<string, (call: Call) => Finding[] | undefined> = {
       if (isUnreadRepo) return [{ ...base, does: `Overwrites ${which} from its source on a repository the cockpit can't read`, target: 'none', hints: {} }]
       return [{ ...base, does: `Overwrites ${which} from its source on`, target: 'github', hints: { repo: plain(repo!, 80) } }]
     }
+    if (w.positionals[0] === 'pr' && w.positionals[1] === 'review') {
+      // `-ab "LGTM"` and `-abLGTM` are `-a -b "LGTM"`: parted first, so that each value is read as one.
+      const parted = call.args.flatMap(a => {
+        const [, kinds = '', rest] = /^-([acr]+)([bFR]\S*)?$/.exec(a) ?? []
+        return kinds ? [...kinds, ...(rest ? [rest] : [])].map(s => `-${s}`) : [a]
+      })
+      const own = readWords('gh', parted)
+      if (has(own, ...NOTHING_CHANGES)) return []
+      // What kind of review it is may arrive as it runs: `gh pr review 12 $KIND`.
+      const isSettled = has(own, '-c', '--comment', '-r', '--request-changes')
+      const isUnread = call.hasHiddenArgs || [...own.positionals.slice(2), ...own.order.map(([name]) => name)].some(isUnreadWord)
+      const which = own.positionals[2] ? ` ${plain(own.positionals[2], 40)}` : ''
+      if (has(own, '-a', '--approve')) return approval(call, `Approves pull request${which} on`, flag(own, '-R', '--repo'))
+      return !isSettled && isUnread ? approval(call, `May approve pull request${which} on`, flag(own, '-R', '--repo')) : []
+    }
     if (w.positionals[0] !== 'api') return undefined
     return ghApi(call, w)
+  },
+  glab: call => {
+    const w = readWords('glab', call.args)
+    return w.positionals[0] === 'mr' && w.positionals[1] === 'approve' && !has(w, ...NOTHING_CHANGES) ? approval(call, `Approves merge request${w.positionals[2] ? ` ${plain(w.positionals[2], 40)}` : ''}`) : undefined
   },
   turbo: call => {
     const w = readWords('turbo', call.args)
@@ -1414,6 +1433,9 @@ function ghApi(call: Call, w: Words): Finding[] {
   return githubWrite(call, path, method, fields)
 }
 
+/** An approval can be the last thing a merge waits for. It changes no branch itself: asked plainly, never by the target's name. */
+const approval = (call: Call, does: string, repo?: string): Finding[] => [{ kind: 'Pushes to main', rule: 'approval', does, target: call.program === 'glab' ? 'none' : 'github', hints: { repo }, call, isMinor: true, word: 'approve' }]
+
 /** A request to GitHub's API that changes what a branch holds, what is released or what runs. */
 function githubWrite(call: Call, path: string, method: string, fields: string): Finding[] {
   if (method === 'GET' || method === 'HEAD') return []
@@ -1424,7 +1446,7 @@ function githubWrite(call: Call, path: string, method: string, fields: string): 
   if (dispatched) return taskFinding(call, dispatched, call.args, 'gh workflow run')
   const branch = /(?:^|\s)(?:branch|ref|base)=(?:refs\/heads\/)?(\S+)/.exec(fields)?.[1]
   const does =
-    /\/pulls\/(?:\d+|[^/]*\$[^/]*)\/merge\/?$|\/merges\/?$/.test(path) || (path === 'graphql' && /mergePullRequest|mergeBranch|enablePullRequestAutoMerge/.test(fields))
+    /\/pulls\/(?:\d+|[^/]*\$[^/]*)\/merge\/?$|\/merges\/?$/.test(path) || (path === 'graphql' && /mergePullRequest|mergeBranch|enablePullRequestAutoMerge|enqueuePullRequest/.test(fields))
       ? 'Merges through the GitHub API on'
       : /\/git\/refs\/heads\/(main|master)\/?$/.test(path)
         ? 'Moves main through the GitHub API on'
@@ -1441,6 +1463,16 @@ function githubWrite(call: Call, path: string, method: string, fields: string): 
                 : /\/releases(?:\/\d+)?\/?$/.test(path)
                   ? 'Publishes or changes a release through the GitHub API on'
                   : undefined
+  // A review that approves, by its own words or those of its body: `-f event=APPROVE`, `{"event": "APPROVE"}`. One whose body the reader can't see may.
+  if (!does && (/\/pulls\/[^/]+\/reviews(?:\/[^/]+\/events)?\/?$/.test(path) || (path === 'graphql' && /PullRequestReview/.test(fields)))) {
+    const repo = /^repos\/([^/]+\/[^/]+)\//.exec(path)?.[1]
+    const said = `${fields} ${call.input ?? ''}`
+    if (/\bAPPROVE\b/i.test(said)) return approval(call, 'Approves a pull request through the GitHub API on', repo)
+    const isSettled = /\bevent["']?\s*[=:]\s*["']?(?:COMMENT|REQUEST_CHANGES)\b/i.test(said)
+    // A body from a file, a pipe or a variable: `--input review.json`, `-d @review.json`, `-f event=$EVENT`.
+    const isUnseen = call.hasPipedInput || call.inputFile !== undefined || (call.input === undefined && call.args.some(a => /^--input(?:=|$)/.test(a))) || call.args.some(a => /^(?:@|-[a-zA-Z]*d@|--[\w-]+=@|-T|--upload-file|(?:-[fF])?event=[@$`])/.test(a))
+    if (!isSettled && isUnseen) return approval(call, "Sends a review the cockpit can't read through the GitHub API on", repo)
+  }
   if (!does) return []
   return [{ kind: /release/.test(does) ? 'Publishes' : 'Pushes to main', rule: 'gh api', does, target: 'github', hints: { repo: /^repos\/([^/]+\/[^/]+)\//.exec(path)?.[1] }, call, isMinor: false, word: /release/.test(does) ? 'publish' : /Merges/.test(does) ? 'merge' : 'push' }]
 }
@@ -1528,12 +1560,17 @@ export function judgeMcp(tool: string, input: unknown): Finding[] {
   if (MCP_READS.has(parts[0]!) || isReport) return []
   // `"branch": "refs/heads/main"` is main.
   const branch = typeof record.branch === 'string' ? record.branch.trim().replace(/^(?:refs\/)?heads\//, '') : undefined
+  const isGit = [...said].some(p => MCP_GIT.has(p)) || repoOf(record) !== undefined
+  // `approve_pull_request`, `pull_request_review_write { event: "APPROVE" }`. In `approve_merge_request` the merge is a thing and no act.
+  const isApproval = isGit && (parts.includes('approve') || (parts.includes('review') && typeof record.event === 'string' && /^approve$/i.test(record.event.trim())))
+  const acts = isApproval ? parts.filter((p, k) => p !== 'merge' || parts[k + 1] !== 'request') : parts
   for (const [pattern, kind, does] of MCP_ASKS) {
-    if (!parts.some(p => pattern.test(p))) continue
+    if (!acts.some(p => pattern.test(p))) continue
     const environment = ['environment', 'target', 'env'].map(k => record[k]).find((v): v is string => typeof v === 'string')
     const project = ['project', 'projectId', 'project_id', 'projectRef', 'project_ref', 'app', 'site', 'service'].map(k => record[k]).find((v): v is string => typeof v === 'string')
     return [{ kind, rule: 'mcp verb', does: `${does} ${plain(server, 40)} (${plain(name, 60)}) on`, target: 'host', hints: { environment, name: project, repo: repoOf(record) }, call, isMinor: false, word: wordOf(kind, '') }]
   }
+  if (isApproval) return approval(call, `Approves a pull request with ${plain(server, 40)} (${plain(name, 60)}) on`, repoOf(record))
   // A provider the table watches: deleting or applying there changes what is served.
   if ([...said].some(p => MCP_PROVIDERS.has(p)) && parts.some(p => MCP_CHANGES.has(p))) {
     const project = ['project', 'projectId', 'project_id', 'projectRef', 'project_ref', 'app', 'site', 'service', 'database'].map(k => record[k]).find((v): v is string => typeof v === 'string')
@@ -1541,7 +1578,6 @@ export function judgeMcp(tool: string, input: unknown): Finding[] {
   }
   // A push of files straight onto main: `push_files`, `create_or_update_file`.
   // Only where the server or the input says git: a file saved to a drive is no push.
-  const isGit = [...said].some(p => MCP_GIT.has(p)) || repoOf(record) !== undefined
   const isWrite = isGit && parts.some(p => ['push', 'commit', 'create', 'update', 'delete', 'write'].includes(p)) && parts.some(p => ['file', 'files', 'push', 'commit'].includes(p))
   // `update_ref { ref: "heads/main" }` moves the branch itself.
   const ref = typeof record.ref === 'string' ? record.ref.trim().replace(/^(?:refs\/)?heads\//, '') : undefined
@@ -1624,7 +1660,8 @@ const WATCH: Watched = (() => {
   for (const r of RULES) for (const alt of r.words.split('|')) add(r.program, alt.split(' ').at(-1)!)
   const more: Record<string, string[]> = {
     git: ['push', 'send-pack'],
-    gh: ['merge', 'release', 'api', 'workflow', 'sync'],
+    gh: ['merge', 'review', 'release', 'api', 'workflow', 'sync'],
+    glab: ['approve'],
     npm: ['publish', 'unpublish', 'deprecate', 'dist-tag'],
     pnpm: ['publish'],
     yarn: ['publish'],
@@ -1724,13 +1761,20 @@ function isPrinter(call: Call): boolean {
 }
 
 // Those that only print, whatever words they are handed and whatever variables are set: `find "$@"` may be given `-exec`, and git starts what `PAGER` names.
-const PRINTS_ANY = new Set('echo printf cat head tail wc ls grep egrep fgrep jq uniq cut tr diff nl column fold basename dirname realpath test [ true false'.split(' '))
+const PRINTS_ANY = new Set('echo printf cat head tail wc ls grep egrep fgrep jq uniq cut tr diff nl column fold basename dirname realpath true false'.split(' '))
+// Bash runs a `$(…)` it finds in a text it reads as a number, a name or a prompt, whoever handed it over: `[[ "$1" -eq 1 ]]`
+// of `a[$(firebase deploy)]`, `$(( $1 ))`, `${a[$1]}`, `${a:$1}`, `${!1}`, `${x@P}`, `local -i x="$1"`, `declare -n x="$1"`, `printf -v "$1"`.
+const EVALUATES = /\[\[|\(\(|\$\[|\$\{!|\$\{[^}]{0,80}[[:][^}]{0,80}\$|\$\{[^}]{0,80}@[A-Za-z]\}|\b(?:declare|local|typeset|integer)[ \t]+-\w{0,8}[in]|\bprintf[ \t]+-v/
+// A pipe into a group, where the reader follows it to the first program alone: `… | (r)`, `… | { true; r; }`, `… | while read -r x; do r; done`.
+const PIPE_INTO_GROUP = /\|&?\s*(?:[({]|(?:if|while|until|for|case)\s)/
+// A shell told to run something other than a text of its own (`sh -c`): what it reads (`sh`, `bash -s`), or a file.
+const RUNS_TEXT = /^(?:(?:ba|z|da|k)?sh(?! -[a-z]*c\b)|source|\.)(?:\s|$)/
 
 type Functions = {
   isOne: (call: Call) => boolean
   /** Nothing in the whole command does anything but print. */
   isPrinting: boolean
-  /** One reads a pipe or a heredoc, and may run it. */
+  /** One may run what it reads or a file it is handed: then no text in the command is excused. */
   runsInput: boolean
 }
 
@@ -1748,12 +1792,15 @@ function functionsOf(read: Calls, command: string): Functions {
   const hasOptions = read.calls.some(c => isOne(c) && c.args.some(a => /(?:^|\s)-/.test(a)))
   const prints = (call: Call) =>
     !call.prefix && !call.isPipedToShell && !call.isDynamic && !call.hasHiddenArgs &&
-    (isOne(call) || PRINTS_ANY.has(call.program) || (call.program === 'rg' && !hasOptions && !call.args.some(a => /^--(?:pre|hostname)|^-.*[$`]/.test(a))))
+    (isOne(call) ? !call.args.some(a => /\$\(|`/.test(a)) : PRINTS_ANY.has(call.program) || (call.program === 'rg' && !hasOptions && !call.args.some(a => /^--(?:pre|hostname)|^-.*[$`]/.test(a))))
   // What the reader took off a program's front runs things too (`source`, `at now`, `make -f -`, a bare `sh`), but for a shell whose text it read.
   const isRead = read.wrappers.every(w => /^(?:ba|z|da)?sh -[a-z]*c$/.test(w))
-  const isPrinting = isRead && !read.isUnsure && !read.blind.length && !read.fetched.length && !read.code.length && read.calls.every(prints)
-  // `echo … | (r)` too, where the reader loses the pipe.
-  return { isOne, isPrinting, runsInput: !isPrinting && (/\|&?\s*\(/.test(command) || read.calls.some(c => isOne(c) && (c.hasPipedInput || c.input !== undefined))) }
+  const isPrinting = isRead && !EVALUATES.test(command) && !read.isUnsure && !read.blind.length && !read.fetched.length && !read.code.length && read.calls.every(prints)
+  const readsInput = read.calls.some(c => isOne(c) && (c.hasPipedInput || c.input !== undefined || c.inputFile !== undefined))
+  // A file named in the command is a call of its own: `bash scripts/check.sh`. Without one, it is `sh` alone, or `sh "$1"`.
+  const runsUnseen = read.wrappers.filter(w => RUNS_TEXT.test(w)).length > read.calls.filter(c => c.isShellFile && !isUnreadWord(c.line.split(' ', 1)[0]!)).length
+  const runsInput = !isPrinting && read.calls.some(isOne) && (readsInput || PIPE_INTO_GROUP.test(command) || runsUnseen)
+  return { isOne, isPrinting, runsInput }
 }
 
 // What a `${…}` or a `$(…)` holds is no word of the call it stands in: what it
@@ -1921,7 +1968,7 @@ export function judgeShell(command: string, isPowerShell = false): { findings: F
     findings.push(...found)
     have.push(...mentionsOf(c.text, WATCH).filter(m => found.length > 0 || m.startsWith('* ')))
   }
-  if (!read.isUnsure) for (const text of [...read.comments, ...(functions.runsInput ? [] : read.data.map(d => d.text)), ...read.values, ...read.lists, ...read.files, ...read.wrappers.map(bare)]) have.push(...mentionsOf(text, WATCH))
+  if (!read.isUnsure) for (const text of [...read.comments, ...(functions.runsInput ? read.functions : [...read.data.map(d => d.text), ...read.values, ...read.lists]), ...read.files, ...read.wrappers.map(bare)]) have.push(...mentionsOf(text, WATCH))
   const missing = unaccounted(need, count(have))
   // Text that is run by a road the reader can't follow: a pipe or a file into a
   // shell, or what a `$(…)` prints where a command or its words stand.

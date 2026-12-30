@@ -608,12 +608,15 @@ function bold(ch: string): string {
   return ch
 }
 
-/** An inline formula as plain text, or undefined when Unicode can't write it faithfully. */
-export function toUnicode(tex: string): string | undefined {
+/**
+ * An inline formula as plain text, or undefined when Unicode can't write it faithfully. `isLoose`: a script that
+ * Unicode has no characters for is written on the line, `e^(iπ)` and `x_b`, which still reads better than LaTeX.
+ */
+export function toUnicode(tex: string, isLoose = false): string | undefined {
   if (!checkTex(tex).isOk || tex.length > 200) return undefined
   try {
     const tokens = tokenize(tex.trim())
-    const reader = { tokens, at: 0 }
+    const reader = { tokens, at: 0, isLoose }
     const out = readSequence(reader, undefined)
     const text = out.replace(/ {2,}/g, ' ').trim()
     return text || undefined
@@ -622,7 +625,7 @@ export function toUnicode(tex: string): string | undefined {
   }
 }
 
-type Reader = { tokens: Token[]; at: number }
+type Reader = { tokens: Token[]; at: number; isLoose: boolean }
 
 function readSequence(r: Reader, until: string | undefined): string {
   let out = ''
@@ -705,14 +708,18 @@ function readRaw(r: Reader): string {
 const isSimple = (text: string) => /^[∂∇√]?[\p{L}\p{M}\p{N}.′]+$/u.test(text)
 // What a slash or a root's sign can stand before without brackets: a number, or one letter with its scripts. `1/2x` and `√2π` could be read two ways.
 const SCRIPTS = '[\\p{M}\\p{Lm}\\p{No}ᵢᵣᵤᵥ₊₋⁺⁻′]*'
-const isOneBelow = (text: string) => new RegExp(`^(\\d+(\\.\\d+)?|[d∂√]?\\p{L}${SCRIPTS}|√\\d+)$`, 'u').test(text)
+const isOneBelow = (text: string) => new RegExp(`^(\\d+(\\.\\d+)?|[d∂√]?\\p{L}${SCRIPTS}|√\\d+|√\\([^()]*\\))$`, 'u').test(text)
 const isOneUnderRoot = (text: string) => /^(\d+|\p{L}[\p{M}₀-₉ₐ-ₜᵢᵣᵤᵥⱼ]*)$/u.test(text)
 
-function script(text: string, table: Record<string, string>): string {
+function script(text: string, table: Record<string, string>, sign?: string): string {
   let out = ''
   for (const ch of text.replace(/\s+/g, '')) {
     const mapped = table[ch]
-    if (mapped === undefined) throw new NotText()
+    if (mapped === undefined) {
+      if (sign === undefined) throw new NotText()
+      const whole = text.trim()
+      return `${sign}${/^.\p{M}*$/u.test(whole) ? whole : `(${whole})`}`
+    }
     out += mapped
   }
   return out
@@ -737,10 +744,10 @@ function readAtom(r: Reader, before: string): string {
         const arg = readArgument(r)
         // `^\circ` is a degree sign; `^\prime` and `'` a prime.
         if (arg === '∘') return '°'
-        return script(arg, SUPER)
+        return script(arg, SUPER, r.isLoose ? '^' : undefined)
       }
       case '_':
-        return script(readArgument(r), SUB)
+        return script(readArgument(r), SUB, r.isLoose ? '_' : undefined)
       case '-':
         return /[\p{L}\p{N})\]}′]\s*$/u.test(before) ? ' − ' : '−'
       case '*':

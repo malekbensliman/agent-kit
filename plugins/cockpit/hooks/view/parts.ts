@@ -549,7 +549,7 @@ export function chatText(markdown: string, hasPictures = true): string {
       if (p.kind === 'text') return [p.text]
       const formula = p.formulas?.[0]
       if (!formula || p.why || (!hasPictures && !formula.isDisplay)) return []
-      const said = hasPictures ? undefined : toUnicode(formula.tex)
+      const said = hasPictures ? undefined : (toUnicode(formula.tex) ?? toUnicode(formula.tex, true))
       return [said === undefined ? `\`\`\`math\n${formula.tex}\n\`\`\`` : italicLetters(escapeMarkdown(said), formula.tex)]
     })
     // Blank lines before and after it stay: they part its paragraphs from the blocks around.
@@ -988,13 +988,14 @@ function italicLetters(text: string, tex: string): string {
   return text.replace(/[A-Za-z\u03b1-\u03c9][A-Za-z\u03b1-\u03c9\u0300-\u036f\u20d7]*/g, run => (upright.has(run) ? run : `*${run}*`))
 }
 
-// An inline formula as Unicode when that is faithful; else as written, in
-// code, with the picture kept for below the paragraph.
+// An inline formula as Unicode when that is faithful; else as near as characters
+// come, or as written in code, with the picture kept for below the paragraph.
 function inlineFormula(tex: string, leftovers: string[]): string {
   const text = toUnicode(tex)
   if (text !== undefined) return italicLetters(escapeMarkdown(text), tex)
   leftovers.push(tex.trim())
-  return codeSpan(tex.trim())
+  const loose = toUnicode(tex, true)
+  return loose === undefined ? codeSpan(tex.trim()) : italicLetters(escapeMarkdown(loose), tex)
 }
 
 // The limits: what passes them stays as source, counted.
