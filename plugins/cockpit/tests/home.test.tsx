@@ -18,7 +18,7 @@ import type { Tab } from '../hooks/shared/tabs'
 import { stackGlance } from '../hooks/stack'
 import { timelineGlance } from '../hooks/timeline/state'
 import { viewGlance } from '../hooks/view'
-import { BAND, SURFACES, picturesKnown, ran, standIn, tab } from './kit'
+import { BAND, SURFACES, picturesKnown, ran, sidebar, standIn, tab } from './kit'
 
 type On = Parameters<TestBody>[1]
 type Test = Parameters<TestBody>[0]
@@ -426,6 +426,32 @@ test('the arrows turn to the next tab and round, and a letter opens its tab from
     expect([page.letter, await press(page.letter)]).toEqual([page.letter, page.tab === 'stack' ? ['home', false] : [page.tab, true]])
     kept.delete('sidebarTab')
   }
+})
+
+test('another conversation in the same window leaves the sidebar at its tab, though the kept state starts over', async () => {
+  let hook: KeyHook | undefined
+  registerHome(((event: string, matcher: object, h: KeyHook) => void (event === 'session.load' && (hook = h))) as never, {})
+  const kept = new Map<string, unknown>([['sidebarTab', 'timeline']])
+  let later: (() => void)[] = []
+  const $ = standIn({
+    state: {
+      get: async (ref: { key: string }) => (kept.has(ref.key) ? { value: kept.get(ref.key), version: 1 } : { value: undefined, version: 0 }),
+      set: async (ref: { key: string }, value: unknown) => (kept.set(ref.key, value), { isSet: true, version: 1 }),
+    },
+    clock: { after: (ms: number, work: () => void) => (later.push(work), { cancel: () => undefined }) },
+    ui: { scroll: async () => undefined, panes: async () => [sidebar()] },
+  })
+  const swap = async (result: object) => {
+    expect(await hook?.($, {}, () => ('id' in result && kept.clear(), result))).toEqual(result)
+    for (const work of later) work()
+    later = []
+    for (let i = 0; i < 60; i++) await Promise.resolve()
+    return kept.get('sidebarTab')
+  }
+  expect(await swap({ id: 's2' })).toBe('timeline')
+  // One that was refused changes nothing, and asks for nothing.
+  kept.set('sidebarTab', 'files')
+  expect(await swap({ skip: 'on hold' })).toBe('files')
 })
 
 test('turned to a tab with the keyboard in the sidebar, the focus ring goes along into it', { timeoutMs: 60_000 }, async ($, on) => {

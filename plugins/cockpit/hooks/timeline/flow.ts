@@ -4,11 +4,12 @@
 // can: its answers arrive through the state.
 import type { EngineInterface } from 'claude-code'
 
-import type { TimelineCounts, TimelinePlan, TimelinePoint, TimelineSkip } from '../../types'
+import type { TimelineCounts, TimelineNote, TimelinePlan, TimelinePoint, TimelineSkip } from '../../types'
 import { mask, plain } from '../model'
 import { stateHome } from '../shared/engine'
 import { readMotion } from '../shared/motion'
 import { chime } from '../shared/sound'
+import { openTab } from '../shared/tabs'
 import { changesBetween, commitInfo, listRefs, locate, openStore, packStore, patchOf, pointRef, refSafe as refSafeOf, setRefs, snapshot, storeSizeKB } from './git'
 import type { Snapped, Store } from './git'
 import { clearWriting, findWriting, loadJournal, markWriting, oldJournals, otherTurns, saveJournal } from './journal'
@@ -71,6 +72,8 @@ type Turn = {
 }
 
 // Module state starts over at a reload; the points stay in `$.state` and on disk.
+// With another conversation (a /clear, a resume, a fork) it is the other way round:
+// `$.state` starts over, and what is here stays.
 const live: {
   sid?: string
   cwd?: string
@@ -103,6 +106,8 @@ const live: {
   isForking: boolean
   /** Another conversation taking this one's place, under way. */
   swapping?: Promise<void>
+  /** The points and a restore's message as another conversation was about to take this one's place. */
+  held?: { points: TimelinePoint[]; note?: TimelineNote }
   /** When the tab last looked at what can change outside it. */
   lookedAt: number
   /** Commands that tool calls sent to the background since Claude Code last listed what still runs. */
@@ -226,8 +231,10 @@ async function load($: EngineInterface, sid: string, cwd: string): Promise<Ctx> 
   // reload finds them still in the state.
   let carried: TimelinePoint | undefined
   if ((await readSession($)) !== sid) {
-    const undoId = (await readNote($))?.undo
-    carried = undoId ? (await readPoints($)).find(p => p.id === undoId && p.kind === 'restore') : undefined
+    const held = live.held
+    live.held = undefined
+    const undoId = (await readNote($))?.undo ?? held?.note?.undo
+    carried = undoId ? [...(await readPoints($)), ...(held?.points ?? [])].find(p => p.id === undoId && p.kind === 'restore') : undefined
     const journal = ctx.store ? await loadJournal($, ctx.store.dir, ctx.store.sid) : undefined
     // A turn still running when that session last wrote its journal ended unseen.
     const points = (journal?.points ?? []).map(p => (p.ending === 'running' ? { ...p, ending: undefined } : p))
@@ -242,7 +249,7 @@ async function load($: EngineInterface, sid: string, cwd: string): Promise<Ctx> 
     await setFiles($, null)
     await setDiff($, null)
     if (!live.isRestoring) await setPlan($, null)
-    if ((await readNote($))?.undo === undefined) await setNote($, null)
+    if ((await readNote($))?.undo === undefined) await setNote($, held?.note ?? null)
   } else if (ctx.store && !live.baseline) {
     const journal = await loadJournal($, ctx.store.dir, ctx.store.sid)
     live.baseline = journal?.baseline
@@ -292,6 +299,18 @@ async function storeFor($: EngineInterface, root: string | undefined): Promise<S
 /** The folder moved: the next event finds the store for where it is now. */
 export function forgetFolder() {
   live.ctx = undefined
+}
+
+/**
+ * Another conversation is about to take this one's place, and `$.state` goes
+ * with the old one: what comes along is held here. Asked by both events that
+ * tell of it, so one that comes when the new conversation is there already
+ * holds nothing of the new one's.
+ */
+export async function holdForSwap($: EngineInterface, sid: string): Promise<void> {
+  if ((await readSession($)) !== sid) return
+  const [points, note] = await Promise.all([readPoints($), readNote($)])
+  live.held = { points, ...(note?.undo !== undefined ? { note } : {}) }
 }
 
 /**
@@ -1331,14 +1350,17 @@ async function writeOut($: EngineInterface, s: Store, point: TimelinePoint, plan
     const c = await changesBetween($, s, before.commit, done.after.commit)
     if (c.isOk) counts = totals(c.changes)
   }
-  await changePoint($, rid, p => ({
+  const ended = (p: TimelinePoint): TimelinePoint => ({
     ...p,
     ending: done.failed.length ? 'failed' : 'answered',
     endedAt: end,
     restoreState: done.failed.length ? 'partial' : 'done',
     ...(done.after ? { end: snapOf(done.after, end) } : {}),
     ...(counts ? { claude: counts } : {}),
-  }))
+  })
+  await changePoint($, rid, ended)
+  // A /clear came while it wrote: the point that comes along is the held one.
+  if (live.held) live.held.points = live.held.points.map(p => (p.id === rid ? ended(p) : p))
   await unmark()
   // Restoring what a cut-off restore saved first settles it, whichever session it was in:
   // only one of this work tree is ever offered here.
@@ -1425,6 +1447,8 @@ export async function forkFrom($: EngineInterface, id: string, surface: string) 
   if (k < 0 || !isPrompt) return say('Could not find this prompt in the conversation, so it was not forked.')
   let r: { id?: string; skip?: string }
   // The new conversation brings its points along: nothing starts it over meanwhile.
+  // `$.state` starts over as it loads, so they are the ones read before it.
+  const from = { store: live.ctx?.store ?? live.saveTo, points: points.filter(p => p.at < point.at), compactedAt: live.compactedAt }
   live.isForking = true
   try {
     try {
@@ -1433,11 +1457,14 @@ export async function forkFrom($: EngineInterface, id: string, surface: string) 
       return say(`Not forked: ${errorText(error)}.`)
     }
     if (r.skip !== undefined || !r.id) return say(`Not forked: ${plain(r.skip ?? 'no new conversation', 120)}.`, 'waiting')
-    await adopt($, r.id, point)
+    await adopt($, r.id, from)
   } finally {
     live.isForking = false
   }
   const now = await $.clock.now()
+  // The sidebar went back to its first tab, and the store's own line is gone, as the conversation loaded.
+  await openTab($, 'timeline').catch(() => undefined)
+  await startUp($).catch(() => undefined)
   await setNote($, {
     tone: 'done',
     text: `Forked: the new conversation ends just before the prompt of ${clockText(point.at, now)}. The one you left is saved, and /resume finds it. Files were not changed.`,
@@ -1445,9 +1472,8 @@ export async function forkFrom($: EngineInterface, id: string, surface: string) 
 }
 
 /** The new conversation takes the points from before the fork, their snapshots kept under its own name. */
-async function adopt($: EngineInterface, sid: string, point: TimelinePoint) {
-  const kept = (await readPoints($)).filter(p => p.at < point.at)
-  const s = live.ctx?.store ?? live.saveTo
+async function adopt($: EngineInterface, sid: string, from: { store?: Store; points: TimelinePoint[]; compactedAt: number }) {
+  const { store: s, points: kept, compactedAt } = from
   if (s) {
     const next: Store = { ...s, sid: refSafeOf(sid), index: s.index.replace(`/index/${s.sid}-`, `/index/${refSafeOf(sid)}-`) }
     await $.fs.copy(s.index, next.index).catch(() => undefined)
@@ -1459,11 +1485,13 @@ async function adopt($: EngineInterface, sid: string, point: TimelinePoint) {
         ...(p.end?.commit ? [[pointRef(next, p.id, 'end'), p.end.commit] as const] : []),
       ]),
     )
-    await saveJournal($, s.dir, { v: 1, sid: next.sid, root: s.root, points: kept, ...(live.baseline ? { baseline: live.baseline } : {}) }).catch(() => undefined)
+    await saveJournal($, s.dir, { v: 1, sid: next.sid, root: s.root, points: kept, ...(live.baseline ? { baseline: live.baseline } : {}), ...(compactedAt ? { compactedAt } : {}) }).catch(() => undefined)
   }
   await changePoints($, () => kept, sid)
+  await setCompactedAt($, compactedAt)
   live.turn = undefined
   live.making.clear()
   live.ctx = undefined
+  live.held = undefined
   await closeAll($)
 }
