@@ -20,7 +20,7 @@ import { afterDrawing } from '../shared/after'
 import type { Glance } from '../shared/glance'
 import { iconsFor } from '../shared/icons'
 import { readMotion } from '../shared/motion'
-import { PANE, TABS, closeSidebar, isSidebarShown, isTabShown, noteSidebar, openTab, readSidebar, readTab, turnTo } from '../shared/tabs'
+import { PANE, TABS, backTo, closeSidebar, isSidebarShown, isTabShown, noteSidebar, openTab, readSidebar, readTab, turnTo } from '../shared/tabs'
 import type { Tab } from '../shared/tabs'
 import { stackGlance } from '../stack'
 import { timelineGlance } from '../timeline/state'
@@ -99,6 +99,14 @@ export function registerHome(on: On, options: PluginOptions) {
       .register({ name: 'cockpit', description: 'Show or hide the cockpit: everything it has, in a sidebar', argumentHint: '[files, view, agents, …]', immediate: true })
       .catch(() => undefined)
     return next(e)
+  })
+
+  // A /clear, a resume or a branch. The write waits until the event has resolved: what comes before it goes with the old conversation.
+  on('session.load', {}, async ($, e, next) => {
+    const tab = await readTab($).catch(() => 'home' as const)
+    const result = await next(e)
+    if (result.id !== undefined) $.clock.after(0, () => void backTo($, tab).catch(() => undefined))
+    return result
   })
 
   on('command.run', { command: 'cockpit' }, async ($, e) => {

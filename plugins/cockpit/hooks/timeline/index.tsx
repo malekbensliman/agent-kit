@@ -9,7 +9,7 @@ import { afterDrawing } from '../shared/after'
 import { readMotion } from '../shared/motion'
 import { PANE, TABS, isTabShown, toggleTab, visits } from '../shared/tabs'
 import { drawGlance, drawTab } from './draw'
-import { RESTORING, backgroundSeen, backgroundSent, compacted, config, forgetFolder, isWritingNow, lookAgain, promptRowKept, promptSubmitted, sessionBegan, someoneCame, startUp, swapSoon, turnEnded, turnStarted, waitForStart } from './flow'
+import { RESTORING, backgroundSeen, backgroundSent, compacted, config, forgetFolder, holdForSwap, isWritingNow, lookAgain, promptRowKept, promptSubmitted, sessionBegan, someoneCame, startUp, swapSoon, turnEnded, turnStarted, waitForStart } from './flow'
 import { readDrawn } from './state'
 
 const DAY = 86_400_000
@@ -124,6 +124,7 @@ export function registerTimeline(on: On, options: PluginOptions) {
   // come now, from its journal, and a /clear's start with none. A rewind
   // keeps the conversation, and so its points.
   on('session.load', {}, async ($, e, next) => {
+    await holdForSwap($, await $.session.id()).catch(() => undefined)
     const result = await next(e)
     if (result.id !== undefined) {
       forgetFolder()
@@ -134,8 +135,10 @@ export function registerTimeline(on: On, options: PluginOptions) {
 
   // A /clear and a resume end this conversation, and no session.start follows.
   on('session.end', {}, async ($, e, next) => {
+    const isSwap = e.reason === 'clear' || e.reason === 'resume'
+    if (isSwap) await holdForSwap($, e.sessionId).catch(() => undefined)
     const result = await next(e)
-    if (e.reason === 'clear' || e.reason === 'resume') swapSoon($)
+    if (isSwap) swapSoon($)
     return result
   })
 

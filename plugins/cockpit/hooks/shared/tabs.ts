@@ -88,6 +88,12 @@ export async function openTab($: EngineInterface, tab: Tab, focus = false): Prom
   return isPlaced
 }
 
+/** Another conversation took the last one's place: `$.state` started over and the pane stayed, so the pane gets its tab back. */
+export async function backTo($: EngineInterface, tab: Tab): Promise<void> {
+  await turnTo($, tab)
+  await noteSidebar($)
+}
+
 export async function closeSidebar($: EngineInterface): Promise<void> {
   await $.ui.close({ id: PANE })
   await noteSidebar($)

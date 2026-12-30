@@ -61,6 +61,25 @@ export function picturesKnown(on: On, isDrawn = false) {
   on('state.get', { plugin: 'cockpit', key: 'picturesDrawn' }, () => ({ value: { value: { isDrawn }, version: 1 } }) as never)
 }
 
+/**
+ * `$.state` as the engine keeps it: for one conversation. What this returns
+ * starts it over, as a /clear, a resume, a branch or a fork does: nothing
+ * written before reads as written.
+ */
+export function forgetful(on: On): () => void {
+  let since: Set<string> | undefined
+  const nameOf = (e: { key: string; id?: string }) => `${e.key} ${e.id ?? ''}`
+  on('state.get', { plugin: 'cockpit' }, ($, e, next) => (since && !since.has(nameOf(e as never)) ? ({ value: { value: undefined, version: 0 } } as never) : next(e)))
+  on('state.set', { plugin: 'cockpit' }, ($, e, next) => {
+    if (!since || since.has(nameOf(e as never))) return next(e)
+    since.add(nameOf(e as never))
+    // The first write after it meets no version: the one beneath is the old conversation's.
+    const { ifVersion, ...rest } = e as { ifVersion?: number }
+    return next(rest as never)
+  })
+  return () => void (since = new Set())
+}
+
 // ── the session record (hooks/model.ts names the contract) ──
 
 export const RECORD_PATH = '/home/me/.local/state/folder-env/sessions/s1'

@@ -53,7 +53,7 @@ whole mod, every area with it.
   End every `$.command.register(…)` with `.catch(() => undefined)`, or a taken
   name stops the rest of `session.start`.
 
-Two more it doesn't refuse aloud. The call fails, and only the debug log says so:
+Three more things it does without a word, or with one in the debug log alone:
 
 - **A drawing may not write,** nor may what it starts, until the drawing is
   answered, and a newer drawing cuts off what an older one had under way. Start
@@ -62,6 +62,10 @@ Two more it doesn't refuse aloud. The call fails, and only the debug log says so
 - **The mod's own hooks don't hear what the mod itself does:** a pane it opens or
   closes, a scroll, a state it writes. A tab that reads afresh when it comes into
   view compares `visits()` with the count at its last drawing.
+- **`$.state` starts over with another conversation:** a `/clear`, a resume, a
+  branch, or a load of our own. What a module holds stays, and a reload does it
+  the other way round. Read what must come along before the change, as
+  `holdForSwap` does, and test it with `forgetful` from `tests/kit.ts`.
 
 ## Working here
 

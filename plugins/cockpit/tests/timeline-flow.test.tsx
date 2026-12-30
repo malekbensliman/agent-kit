@@ -1,8 +1,9 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
+import { forkFrom } from '../hooks/timeline/flow'
 import { storeKey } from '../hooks/timeline/model'
-import { SURFACES, tab } from './kit'
+import { SURFACES, forgetful, sidebar, standIn, tab } from './kit'
 import { HOME, ROOT, World } from './timeline-world'
 
 const TAB = 'cockpit-timeline'
@@ -324,6 +325,53 @@ test('fork: the conversation is loaded with the rows before the prompt, and file
   await ui.unmount()
 })
 
+// The kit lets no test name a new conversation, so the fork is asked with a stand-in for the engine:
+// as a real one does, it starts `$.state` over while the conversation loads.
+test('a fork brings the points from before it along, and turns the sidebar back to them, though the kept state starts over', async () => {
+  const kept = new Map<string, { value: unknown; version: number }>()
+  const put = (key: string, value: unknown) => void kept.set(key, { value, version: (kept.get(key)?.version ?? 0) + 1 })
+  const point = (id: string, at: number, words: string, row: string) => ({ id, kind: 'prompt', at, words, from: 'you', root: ROOT, promptRow: row, ending: 'answered', start: { at, why: 'none here' } })
+  const rows = ['First', 'Second'].flatMap((text, i) => [
+    { role: 'user', text, toolUses: [], uuid: `u${i}` },
+    { role: 'assistant', text: 'Done.', toolUses: [], uuid: `a${i}` },
+  ])
+  let sid = 's1'
+  let loaded: string[] = []
+  const none = async () => Promise.reject(new Error('not in this test'))
+  const $ = standIn({
+    state: {
+      get: async (ref: { key: string }) => kept.get(ref.key) ?? { value: undefined, version: 0 },
+      set: async (ref: { key: string }, value: unknown) => (put(ref.key, value), { isSet: true, version: kept.get(ref.key)?.version }),
+    },
+    session: {
+      id: async () => sid,
+      cwd: async () => ROOT,
+      info: none,
+      messages: async (args: { after?: string }) => (args.after === undefined ? rows : rows.slice(rows.findIndex(r => r.uuid === args.after) + 1)),
+      load: async (args: { messages: { text: string }[] }) => {
+        loaded = args.messages.map(m => m.text)
+        sid = 's2'
+        kept.clear()
+        return { id: sid }
+      },
+    },
+    clock: { now: async () => DAY0, after: () => ({ cancel: () => undefined }) },
+    ui: { scroll: async () => undefined, panes: async () => [sidebar()], open: async () => ({ isPlaced: true }) },
+    env: { get: async () => undefined },
+    process: { run: none },
+    fs: { copy: none, read: none, write: none, stat: none, exists: none, list: none },
+  })
+  put('timelineSession', sid)
+  put('timelinePoints', [point('p2', DAY0 - 1000, 'Second', 'u1'), point('p1', DAY0 - 2000, 'First', 'u0')])
+  put('sidebarTab', 'timeline')
+  await forkFrom($, 'p2', 'terminal')
+  expect(loaded).toEqual(['First', 'Done.'])
+  expect((kept.get('timelinePoints')?.value as { id: string }[]).map(p => p.id)).toEqual(['p1'])
+  expect(kept.get('timelineSession')?.value).toBe('s2')
+  expect((kept.get('timelineNote')?.value as { text: string }).text).toContain('Forked: the new conversation ends just before the prompt of')
+  expect(kept.get('sidebarTab')?.value).toBe('timeline')
+})
+
 test("fork says on its button when it can't: on the desktop, and after /compact folded the prompt", { timeoutMs: 30_000 }, async ($, on) => {
   const w = new World()
   const clock = w.engine(on)
@@ -624,6 +672,39 @@ test('a /clear starts the new conversation at once: no points, nothing open, a b
   // The point that was open before the clear is closed: what was open was the other conversation's.
   expect(await ui.find({ type: 'Button', key: 'act-restore' })).toBeUndefined()
   expect(w.read(`${STORE}/cockpit/sessions/s2.json`)).toContain('After the clear')
+  await ui.unmount()
+})
+
+test("a restore's message and its way back come along over a /clear, though the kept state starts over", { timeoutMs: 30_000 }, async ($, on) => {
+  const w = new World()
+  w.track('a.txt', 'a\n')
+  const forget = forgetful(on)
+  const clock = w.engine(on)
+  await begin($, w, clock)
+  await prompt($, w, clock, 'Edit', () => w.write(`${ROOT}/a.txt`, 'b\n'))
+  const ui = await $.ui.mount({ ...tab(TAB, { columns: 90 }), surface: 'terminal' })
+  await ui.press({ key: (await ui.findAll({ type: 'Button' })).find(b => b.key?.startsWith('pt-'))?.key ?? '' })
+  await ui.press({ key: 'act-restore' })
+  await ui.press({ key: 'plan-go' })
+  await clock.advance(3000)
+  expect(w.read(`${ROOT}/a.txt`)).toBe('a\n')
+  const clear = async (from: string, to: string) => {
+    await $.session.end({ reason: 'clear', sessionId: from, resume: { id: from } })
+    w.sid = to
+    forget()
+    await clock.settle()
+    return texts(ui)
+  }
+  const cleared = await clear('s1', 's2')
+  expect(cleared).toContain('Restored 1 file')
+  expect(cleared).toContain('repo · 1 point')
+  expect(cleared).not.toContain('sent by you')
+  expect(await ui.find({ type: 'Button', key: 'note-undo' })).toBeDefined()
+  // Dismissed, it stays away: the next /clear brings nothing back.
+  await ui.press({ key: 'note-dismiss' })
+  const again = await clear('s2', 's3')
+  expect(again).not.toContain('Restored 1 file')
+  expect(again).toContain('repo · 0 points')
   await ui.unmount()
 })
 
