@@ -178,10 +178,16 @@ test('text that reaches something that runs it is asked about as production is',
 test('an approval is asked about once: it changes no branch itself', () => {
   expect(asks('gh pr review 12 --approve')).toBe(true)
   expect(asksHard('gh pr review 12 --approve')).toBe(false)
-  for (const command of ['gh pr review 12 -abLGTM', 'glab mr approve 12', 'gh api repos/o/r/pulls/12/reviews --input review.json', 'gh api repos/o/r/pulls/12/reviews -f event=$EVENT']) {
+  const REVIEWS = 'repos/o/r/pulls/12/reviews'
+  for (const command of [
+    'gh pr review 12 -abLGTM', 'gh pr review 12 -abrace', 'gh pr review 12 -ab "--help"', 'gh pr review 12 $KIND', 'echo --approve | xargs gh pr review 12', 'glab mr approve 12',
+    // What the gate can't see may approve.
+    `gh api ${REVIEWS} --input review.json`, `cat review.json | gh api ${REVIEWS} --input -`, `gh api ${REVIEWS} -f event=$EVENT`, `curl https://api.github.com/${REVIEWS} --json @review.json`,
+  ]) {
     expect(asks(command), command).toBe(true)
     expect(asksHard(command), command).toBe(false)
   }
+  for (const command of ['gh pr review "$N" --comment -b "$BODY"', 'gh pr review 12 -cb "all good"', `gh api ${REVIEWS} -f event=COMMENT -f body="hi @you"`, `gh api ${REVIEWS} --input - <<'E'\n{"event": "COMMENT"}\nE`]) expect(asks(command), command).toBe(false)
   // Beside a merge in the same request, it is the merge that counts.
   expect(asksHard(`gh api graphql -f query='mutation { a: addPullRequestReview(input: {event: APPROVE}) { id } b: mergePullRequest(input: {pullRequestId: "x"}) { id } }'`)).toBe(true)
 })
@@ -252,6 +258,9 @@ test('a function that only prints passes with any words, and one that can run th
     `r(){ [[ "$1" -eq 1 ]]; }; r 'a[$(firebase deploy)]'`,
     `r(){ [ "$1$2" -eq 1 ]; }; r 'a[$' '(firebase deploy)]'`,
     `r(){ echo $(( $1 )); }; r 'a[$(firebase deploy)]'`,
+    `r(){ echo "\${!1}"; }; r 'a[$(firebase deploy)]'`,
+    `r(){ x="$1$2"; echo "\${x@P}"; }; r '$' '(firebase deploy)'`,
+    `r(){ declare -n x="$1$2"; echo "$x"; }; r 'a[$' '(firebase deploy)]'`,
     `r(){ echo "\${a[$1$2]}"; }; r 'a[$' '(firebase deploy)]'`,
     // Beside anything that isn't printing, nothing is excused; past `sudo` or a path it is no function.
     'g(){ grep "$1" f; }; g vercel; npm run deploy',

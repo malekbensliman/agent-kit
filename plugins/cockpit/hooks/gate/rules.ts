@@ -840,9 +840,19 @@ const SPECIAL: Record<string, (call: Call) => Finding[] | undefined> = {
       return [{ ...base, does: `Overwrites ${which} from its source on`, target: 'github', hints: { repo: plain(repo!, 80) } }]
     }
     if (w.positionals[0] === 'pr' && w.positionals[1] === 'review') {
-      // `-ab "LGTM"` and `-abLGTM` are `-a -b "LGTM"`.
-      const isApproval = has(w, '-a', '--approve') || call.args.some(a => /^-[cr]*a[bFR]/.test(a))
-      return isApproval && !has(w, ...NOTHING_CHANGES) ? approval(call, `Approves pull request${w.positionals[2] ? ` ${plain(w.positionals[2], 40)}` : ''} on`, flag(w, '-R', '--repo')) : []
+      // `-ab "LGTM"` and `-abLGTM` are `-a -b "LGTM"`: parted first, so that each value is read as one.
+      const parted = call.args.flatMap(a => {
+        const [, kinds = '', rest] = /^-([acr]+)([bFR]\S*)?$/.exec(a) ?? []
+        return kinds ? [...kinds, ...(rest ? [rest] : [])].map(s => `-${s}`) : [a]
+      })
+      const own = readWords('gh', parted)
+      if (has(own, ...NOTHING_CHANGES)) return []
+      // What kind of review it is may arrive as it runs: `gh pr review 12 $KIND`.
+      const isSettled = has(own, '-c', '--comment', '-r', '--request-changes')
+      const isUnread = call.hasHiddenArgs || [...own.positionals.slice(2), ...own.order.map(([name]) => name)].some(isUnreadWord)
+      const which = own.positionals[2] ? ` ${plain(own.positionals[2], 40)}` : ''
+      if (has(own, '-a', '--approve')) return approval(call, `Approves pull request${which} on`, flag(own, '-R', '--repo'))
+      return !isSettled && isUnread ? approval(call, `May approve pull request${which} on`, flag(own, '-R', '--repo')) : []
     }
     if (w.positionals[0] !== 'api') return undefined
     return ghApi(call, w)
@@ -1456,8 +1466,12 @@ function githubWrite(call: Call, path: string, method: string, fields: string): 
   // A review that approves, by its own words or those of its body: `-f event=APPROVE`, `{"event": "APPROVE"}`. One whose body the reader can't see may.
   if (!does && (/\/pulls\/[^/]+\/reviews(?:\/[^/]+\/events)?\/?$/.test(path) || (path === 'graphql' && /PullRequestReview/.test(fields)))) {
     const repo = /^repos\/([^/]+\/[^/]+)\//.exec(path)?.[1]
-    if (/\bAPPROVE\b/i.test(`${fields} ${call.input ?? ''}`)) return approval(call, 'Approves a pull request through the GitHub API on', repo)
-    if (/\bevent=[@$`]/.test(fields) || call.args.some((a, k) => /^(?:--input|-d|--data(?:-\w+)?)$/.test(a) && /^@?[^-{@]/.test(call.args[k + 1] ?? '')) || call.args.some(a => /^--input=[^-]/.test(a))) return approval(call, "Sends a review the cockpit can't read through the GitHub API on", repo)
+    const said = `${fields} ${call.input ?? ''}`
+    if (/\bAPPROVE\b/i.test(said)) return approval(call, 'Approves a pull request through the GitHub API on', repo)
+    const isSettled = /\bevent["']?\s*[=:]\s*["']?(?:COMMENT|REQUEST_CHANGES)\b/i.test(said)
+    // A body from a file, a pipe or a variable: `--input review.json`, `-d @review.json`, `-f event=$EVENT`.
+    const isUnseen = call.hasPipedInput || call.inputFile !== undefined || (call.input === undefined && call.args.some(a => /^--input(?:=|$)/.test(a))) || call.args.some(a => /^(?:@|-[a-zA-Z]*d@|--[\w-]+=@|-T|--upload-file|(?:-[fF])?event=[@$`])/.test(a))
+    if (!isSettled && isUnseen) return approval(call, "Sends a review the cockpit can't read through the GitHub API on", repo)
   }
   if (!does) return []
   return [{ kind: /release/.test(does) ? 'Publishes' : 'Pushes to main', rule: 'gh api', does, target: 'github', hints: { repo: /^repos\/([^/]+\/[^/]+)\//.exec(path)?.[1] }, call, isMinor: false, word: /release/.test(does) ? 'publish' : /Merges/.test(does) ? 'merge' : 'push' }]
@@ -1748,9 +1762,9 @@ function isPrinter(call: Call): boolean {
 
 // Those that only print, whatever words they are handed and whatever variables are set: `find "$@"` may be given `-exec`, and git starts what `PAGER` names.
 const PRINTS_ANY = new Set('echo printf cat head tail wc ls grep egrep fgrep jq uniq cut tr diff nl column fold basename dirname realpath true false'.split(' '))
-// Bash runs a `$(…)` it finds where it reads a number, whoever handed it over: `[[ "$1" -eq 1 ]]` of `a[$(firebase deploy)]`, `$(( $1 ))`, `${a[$1]}`, `${a:$1}`, `local -i x="$1"`.
-const READS_NUMBERS = /\[\[|\(\(|\$\[|\$\{[^}]{0,80}[[:][^}]{0,80}\$|\b(?:declare|local|typeset|integer)[ \t]+-\w{0,8}i/
-
+// Bash runs a `$(…)` it finds in a text it reads as a number, a name or a prompt, whoever handed it over: `[[ "$1" -eq 1 ]]`
+// of `a[$(firebase deploy)]`, `$(( $1 ))`, `${a[$1]}`, `${a:$1}`, `${!1}`, `${x@P}`, `local -i x="$1"`, `declare -n x="$1"`, `printf -v "$1"`.
+const EVALUATES = /\[\[|\(\(|\$\[|\$\{!|\$\{[^}]{0,80}[[:][^}]{0,80}\$|\$\{[^}]{0,80}@[A-Za-z]\}|\b(?:declare|local|typeset|integer)[ \t]+-\w{0,8}[in]|\bprintf[ \t]+-v/
 // A pipe into a group, where the reader follows it to the first program alone: `… | (r)`, `… | { true; r; }`, `… | while read -r x; do r; done`.
 const PIPE_INTO_GROUP = /\|&?\s*(?:[({]|(?:if|while|until|for|case)\s)/
 // A shell told to run something other than a text of its own (`sh -c`): what it reads (`sh`, `bash -s`), or a file.
@@ -1778,10 +1792,10 @@ function functionsOf(read: Calls, command: string): Functions {
   const hasOptions = read.calls.some(c => isOne(c) && c.args.some(a => /(?:^|\s)-/.test(a)))
   const prints = (call: Call) =>
     !call.prefix && !call.isPipedToShell && !call.isDynamic && !call.hasHiddenArgs &&
-    (isOne(call) || PRINTS_ANY.has(call.program) || (call.program === 'rg' && !hasOptions && !call.args.some(a => /^--(?:pre|hostname)|^-.*[$`]/.test(a))))
+    (isOne(call) ? !call.args.some(a => /\$\(|`/.test(a)) : PRINTS_ANY.has(call.program) || (call.program === 'rg' && !hasOptions && !call.args.some(a => /^--(?:pre|hostname)|^-.*[$`]/.test(a))))
   // What the reader took off a program's front runs things too (`source`, `at now`, `make -f -`, a bare `sh`), but for a shell whose text it read.
   const isRead = read.wrappers.every(w => /^(?:ba|z|da)?sh -[a-z]*c$/.test(w))
-  const isPrinting = isRead && !READS_NUMBERS.test(command) && !read.isUnsure && !read.blind.length && !read.fetched.length && !read.code.length && read.calls.every(prints)
+  const isPrinting = isRead && !EVALUATES.test(command) && !read.isUnsure && !read.blind.length && !read.fetched.length && !read.code.length && read.calls.every(prints)
   const readsInput = read.calls.some(c => isOne(c) && (c.hasPipedInput || c.input !== undefined || c.inputFile !== undefined))
   // A file named in the command is a call of its own: `bash scripts/check.sh`. Without one, it is `sh` alone, or `sh "$1"`.
   const runsUnseen = read.wrappers.filter(w => RUNS_TEXT.test(w)).length > read.calls.filter(c => c.isShellFile && !isUnreadWord(c.line.split(' ', 1)[0]!)).length
